@@ -34,11 +34,12 @@ Live: https://dfornika.github.io/async-life/
   Drag the panel's left edge to resize it (double-click to reset); the
   width is kept for next time.
 - **Sound** (`sound.cljs`, `audio.cljs`): off by default; turn it on
-  under Look on the Controls tab, or with M. Each colour hums a soft tone
-  on a pentatonic scale, louder the larger its share and silent once it
-  dies out, panned to where its particles are. A low drone gets brighter
-  as the particles speed up, and a colour that gains particles rings a
-  quiet chime. Plain Web Audio, no library; it costs nothing while off. A Speed slider under the toolbar runs the
+  under Look on the Controls tab, or with M. A soft, randomised sequencer:
+  each particle that changes colour (transmutation or a spontaneous
+  switch) queues a note in that colour's pitch on a pentatonic scale and
+  its own timbre, and a slow pulse plays a few of them, panned to where
+  the changes happened. A still world is silent. Plain Web Audio, no
+  library; it costs nothing while off. A Speed slider under the toolbar runs the
   simulation from stopped to 4× (below 1× each step is shorter, above it
   more steps run per frame).
 - **Zoom and pan** (`view.cljs`): scroll on the canvas to zoom toward the
