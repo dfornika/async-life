@@ -4,6 +4,7 @@
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
             [dfornika.async-life.script :as script]
+            [dfornika.async-life.audio :as audio]
             [dfornika.async-life.script-runtime :as script-rt]
             [dfornika.async-life.sim :as sim]
             [clojure.string :as str]
@@ -314,6 +315,31 @@
                       :on-click #(state/new-rules! id)}
              label]))))
 
+(defn sound-controls
+  "Sound on/off (M) and volume. Off by default."
+  []
+  (let [{:keys [on? volume]} (:sound @state/app)
+        status @audio/!status]
+    [:<>
+     [:label.check
+      [:input {:type      "checkbox"
+               :checked   (boolean on?)
+               :disabled  (= status :unsupported)
+               :on-change #(state/set-sound! (not on?))}]
+      " Sound (M)"]
+     (when on?
+       [slider {:label     "Volume"
+                :value     volume
+                :min       0
+                :max       1
+                :step      0.05
+                :fmt       #(str (js/Math.round (* 100 %)) "%")
+                :on-change state/set-volume!}])
+     (case status
+       :waiting     [:p.hint "Sound starts with your next click or key press."]
+       :unsupported [:p.hint "This browser can't play the sound."]
+       nil)]))
+
 (defn controls-tab []
   [:<>
    [:section
@@ -344,6 +370,7 @@
               :checked   (boolean (:chart? @state/app))
               :on-change state/toggle-chart!}]
      " Population chart (C)"]
+    [sound-controls]
     [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to "
      "reset. Grab (G) drags particles, Add (A) sprays new ones."]]])
 

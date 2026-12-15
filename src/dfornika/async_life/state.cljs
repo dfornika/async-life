@@ -4,6 +4,7 @@
   The simulation world itself (typed arrays, mutated in place) lives in a
   plain atom."
   (:require [reagent.core :as r]
+            [dfornika.async-life.audio :as audio]
             [dfornika.async-life.persist :as persist]
             [dfornika.async-life.rules :as rules]
             [dfornika.async-life.script :as script]
@@ -33,7 +34,10 @@
            ;; saved rule maps, by name (kept in localStorage)
            :saved     {}
            ;; short message shown under the share buttons
-           :notice    nil}))
+           :notice    nil
+           ;; sound is off until turned on (M toggles it); kept in
+           ;; localStorage
+           :sound     {:on? false :volume 0.4}}))
 
 (defonce !world (atom nil))
 
@@ -213,6 +217,33 @@
     (swap! app assoc :panel-width w)
     (when save? (persist/write-panel-width! w))))
 
+(defn set-sound!
+  "Turn sound on or off. Call from a click or key press, since browsers
+  only start audio then."
+  [on?]
+  (swap! app assoc-in [:sound :on?] (boolean on?))
+  (let [{:keys [volume] :as sound} (:sound @app)]
+    (if on? (audio/start! volume) (audio/stop!))
+    (persist/write-sound! sound)))
+
+(defn toggle-sound! []
+  (set-sound! (not (get-in @app [:sound :on?]))))
+
+(defn set-volume! [v]
+  (swap! app assoc-in [:sound :volume] v)
+  (audio/set-volume! v)
+  (persist/write-sound! (:sound @app)))
+
+(defn- start-sound-on-gesture!
+  "Sound left on from last time can only start after a click or key press
+  on the page; this is called on each one and starts it then. Not for
+  M, which toggles the sound itself."
+  [^js e]
+  (let [{:keys [on? volume]} (:sound @app)]
+    (when (and on? (= :waiting @audio/!status)
+               (not= "m" (some-> (.-key e) .toLowerCase)))
+      (audio/start! volume))))
+
 (defn set-edn-view!
   "Show the rules as :live (what's in effect, script and evolution
   included) or :rules (the rule map itself) on the Rules (EDN) tab."
@@ -316,7 +347,7 @@
         (and el (.-isContentEditable el)))))
 
 (defn- on-key-down
-  "H shows or hides the panel, C the population chart; G picks the grab
+  "H shows or hides the panel, C the population chart, M the sound; G picks the grab
   tool, A the add tool, Escape goes back to moving the view. Ignored while
   typing or with modifier keys."
   [^js e]
@@ -325,6 +356,7 @@
                          (case (some-> (.-key e) .toLowerCase)
                            "h" toggle-panel!
                            "c" toggle-chart!
+                           "m" toggle-sound!
                            "g" #(set-tool! (if (= :grab (:tool @app)) :pan :grab))
                            "a" #(set-tool! (if (= :add (:tool @app)) :pan :add))
                            "escape" #(set-tool! :pan)
@@ -341,10 +373,16 @@
     (swap! app assoc
            :saved (persist/read-saved)
            :panel-open? (persist/read-panel-open)
-           :panel-width (persist/read-panel-width))
+           :panel-width (persist/read-panel-width)
+           :sound (persist/read-sound))
     (load-from-url!)
     (.addEventListener js/window "hashchange" #(load-from-url!))
     ;; look the handler up each time so hot reload picks up edits
-    (.addEventListener js/window "keydown" #(on-key-down %)))
+    (.addEventListener js/window "keydown" #(on-key-down %))
+    ;; sound remembered as on waits for the first click or key press
+    (when (get-in @app [:sound :on?])
+      (reset! audio/!status :waiting))
+    (doseq [ev ["pointerdown" "keydown"]]
+      (.addEventListener js/window ev #(start-sound-on-gesture! %) true)))
   (when-not @!world
     (respawn!)))

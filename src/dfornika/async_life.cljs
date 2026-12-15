@@ -1,5 +1,6 @@
 (ns dfornika.async-life
   (:require [reagent.dom.client :as rdomc]
+            [dfornika.async-life.audio :as audio]
             [dfornika.async-life.brush :as brush]
             [dfornika.async-life.history :as history]
             [dfornika.async-life.render :as render]
@@ -66,6 +67,9 @@
         (let [still? (> (- (js/performance.now) t) 80)]
           (brush/hold! world held x y (if still? 0.0 vx) (if still? 0.0 vy))))
       (render/draw! world rs @state/!view (:ids (:held @state/!grab))))
+    ;; the sound follows the world a few times a second
+    (when (zero? (mod @!frame 6))
+      (audio/update! world (and running? (pos? (or speed 1.0)))))
     (when (zero? (mod (swap! !frame inc) 30))
       (swap! state/stats assoc
              :fps (js/Math.round (.-FPS ticker))

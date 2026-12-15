@@ -12,6 +12,8 @@
 
 (def ^:private panel-width-key "async-life/panel-width")
 
+(def ^:private sound-key "async-life/sound")
+
 ;; ---------------------------------------------------------------------------
 ;; localStorage
 
@@ -49,6 +51,23 @@
 (defn write-panel-open! [open?]
   (try
     (.setItem js/localStorage panel-key (str (boolean open?)))
+    (catch :default _ nil)))
+
+(defn read-sound
+  "Whether sound was on last time, and its volume. Off by default."
+  []
+  (let [default {:on? false :volume 0.4}]
+    (try
+      (let [[on v] (some-> (.getItem js/localStorage sound-key) (.split ":"))
+            v      (js/parseFloat v)]
+        (if on
+          {:on? (= on "on") :volume (if (js/isFinite v) (-> v (max 0) (min 1)) 0.4)}
+          default))
+      (catch :default _ default))))
+
+(defn write-sound! [{:keys [on? volume]}]
+  (try
+    (.setItem js/localStorage sound-key (str (if on? "on" "off") ":" volume))
     (catch :default _ nil)))
 
 (defn read-panel-width
