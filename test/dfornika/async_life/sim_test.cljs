@@ -162,6 +162,76 @@
         (is (zero? (sim/generation world)))
         (is (= (genome world 0) (matrix-row world (aget (:types world) 0))))))))
 
+(def ^:private cycle3 [[0.0 1.0 0.0] [0.0 0.0 1.0] [1.0 0.0 0.0]])
+
+(deftest grid-matches-brute-force-on-touches
+  (let [params (assoc sim/default-params
+                      :transmutation {:rate 2.0 :contact 0.5 :table cycle3})
+        world  (-> (sim/make-world 600 3 1.4)
+                   (sim/set-matrix! (sim/matrix-preset :random 3)))
+        snap   (fn [w] [(vec (array-seq (:touch-w w))) (vec (array-seq (:touch-by w)))])
+        [bw bb] (snap (sim/compute-forces-brute! world params))
+        [gw gb] (snap (sim/compute-forces-grid! world params))
+        types  (:types world)]
+    (is (some pos? bw) "some particles touch")
+    (is (every? true? (map close? bw gw)) "same total rates")
+    (doseq [[tw by] [[bw bb] [gw gb]]]
+      (dotimes [i 600]
+        (if (pos? (nth tw i))
+          (let [j (nth by i)
+                ti (aget types i)]
+            (is (= (mod (inc ti) 3) (aget types j)) "picked a toucher that converts it"))
+          (is (= -1 (nth by i))))))))
+
+(deftest transmutation-converts-touched-particles
+  (testing "off: types never change"
+    (let [world (-> (sim/make-world 400 3) (sim/set-matrix! (sim/matrix-preset :random 3)))
+          before (vec (array-seq (:types world)))]
+      (dotimes [_ 30] (sim/step! world sim/default-params))
+      (is (= before (vec (array-seq (:types world)))))))
+  (testing "on: touched particles take the toucher's type and genome"
+    (let [params (assoc sim/default-params
+                        :transmutation {:rate 20.0 :contact 1.0 :table cycle3})
+          world  (-> (sim/make-world 400 3)
+                     (sim/set-matrix! (sim/matrix-preset :random 3)))
+          ;; tag genomes so copies can be traced
+          _      (dotimes [i 400] (aset (:genes world) (* 3 i) (/ i 400)))
+          before (vec (array-seq (:types world)))
+          genes0 (vec (array-seq (:genes world)))
+          _      (sim/compute-forces! world params)
+          by     (vec (array-seq (:touch-by world)))
+          n      (sim/transmute! world params (:transmutation params))
+          after  (vec (array-seq (:types world)))]
+      (is (pos? n) "some converted")
+      (is (= 400 (reduce + (sim/type-counts world))))
+      (is (= n (count (filter true? (map not= before after)))))
+      (dotimes [i 400]
+        (when (not= (before i) (after i))
+          (let [j (by i)]
+            (is (= (after i) (before j)) "became its converter's type")
+            (is (= (mod (inc (before i)) 3) (after i)) "only along the table")
+            (is (= (subvec genes0 (* 3 j) (* 3 (inc j)))
+                   (genome world i)) "took its converter's genome"))))))
+  (testing "a clear table converts nothing"
+    (let [params (assoc sim/default-params
+                        :transmutation {:rate 20.0 :contact 1.0
+                                        :table [[0.0 0.0 0.0] [0.0 0.0 0.0] [0.0 0.0 0.0]]})
+          world  (-> (sim/make-world 400 3) (sim/set-matrix! (sim/matrix-preset :random 3)))
+          before (vec (array-seq (:types world)))]
+      (dotimes [_ 20] (sim/step! world params))
+      (is (= before (vec (array-seq (:types world))))))))
+
+(deftest transmutation-with-evolution
+  (let [params (assoc sim/default-params
+                      :evolution {:fitness :kin :mutation 0.2 :interval 0.1 :replace 0.2}
+                      :transmutation {:rate 5.0 :contact 0.5 :table cycle3})
+        world  (-> (sim/make-world 500 3 1.2)
+                   (sim/set-matrix! (sim/matrix-preset :random 3)))]
+    (dotimes [_ 80] (sim/step! world params))
+    (is (= 500 (reduce + (sim/type-counts world))))
+    (is (every? #(<= -1.0 % 1.0) (array-seq (:genes world))))
+    (is (every? #(< % 3) (array-seq (:types world))))))
+
 (deftest palette-colours
   (is (= 0xff0000 (palette/hsl->int 0 1 0.5)))
   (is (= 0x00ff00 (palette/hsl->int 120 1 0.5)))

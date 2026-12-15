@@ -16,12 +16,17 @@
        :layers  {:evolution {:fitness :crowd   ; :crowd, :kin or :speed
                              :mutation 0.05    ; max change per gene per copy
                              :interval 1.0     ; seconds between selections
-                             :replace 0.05}}}  ; fraction replaced each time
+                             :replace 0.05}    ; fraction replaced each time
+                 :transmutation
+                 {:rate 2.0                    ; conversions per second per touch, at 1.0
+                  :contact 0.5                 ; how close counts as touching, fraction of reach
+                  :table [[0 1 0] ...]}}}      ; row i: how fast type i turns into type j
+                                               ; when touched by it, 0 to 1
 
   `:layers` holds optional dynamic rules, one key per layer. A layer is on
-  when its key is present. `:evolution` is implemented; other planned
-  layers (`:drift`, `:energy`, `:transmutation`) are kept in the map but
-  have no effect yet, and the editor says so.
+  when its key is present. `:evolution` and `:transmutation` are
+  implemented; other planned layers (`:drift`, `:energy`) are kept in the
+  map but have no effect yet, and the editor says so.
 
   Everything here is pure, so it's tested under node."
   (:require [cljs.reader :as reader]
@@ -55,9 +60,9 @@
 
 (def known-layers
   "Dynamic layers that are implemented."
-  #{:evolution})
+  #{:evolution :transmutation})
 
-(def planned-layers #{:drift :energy :transmutation})
+(def planned-layers #{:drift :energy})
 
 (def evolution-defaults
   {:fitness :crowd :mutation 0.05 :interval 1.0 :replace 0.05})
@@ -68,6 +73,35 @@
    :replace  [0.01 0.5]})
 
 (def fitness-ids (set (map first sim/fitness-kinds)))
+
+(def transmutation-defaults {:rate 2.0 :contact 0.5})
+
+(def transmutation-limits
+  {:rate    [0.0 20.0]
+   :contact [0.05 1.0]})
+
+(def table-patterns
+  "Ways to fill the transmutation table, in the order the UI shows them."
+  [[:cycle   "Cycle"   "Each colour turns into the next one when touched by it, like rock, paper, scissors"]
+   [:reverse "Reverse" "Each colour turns into the previous one when touched by it"]
+   [:random  "Random"  "Random conversions"]
+   [:clear   "Clear"   "No conversions"]])
+
+(defn transmutation-table
+  "A k×k table for `pattern`. Row i, column j: how fast type i turns into
+  type j when touched by it, from 0 to 1. The diagonal is always 0."
+  [pattern k]
+  (mapv (fn [i]
+          (mapv (fn [j]
+                  (if (= i j)
+                    0.0
+                    (case pattern
+                      :cycle   (if (= j (mod (inc i) k)) 1.0 0.0)
+                      :reverse (if (= j (mod (dec i) k)) 1.0 0.0)
+                      :random  (rand-nth [0.0 0.0 0.0 0.5 1.0])
+                      0.0)))
+                (range k)))
+        (range k)))
 
 ;; ---------------------------------------------------------------------------
 ;; Building rule maps
@@ -113,7 +147,28 @@
      :force-factor       force
      :friction-half-life friction
      :dt                 dt
-     :evolution          (evolution rules)}))
+     :evolution          (evolution rules)
+     :transmutation      (get-in rules [:layers :transmutation])}))
+
+(defn transmutation
+  "The transmutation layer's settings, or nil when it's off."
+  [rules]
+  (get-in rules [:layers :transmutation]))
+
+(defn- table-fits? [table k]
+  (and (vector? table) (= k (count table)) (every? #(and (vector? %) (= k (count %))) table)))
+
+(defn with-transmutation
+  "Turn the transmutation layer on (default settings, cycle table) or off."
+  [rules on?]
+  (if on?
+    (let [k (count (:colors rules))]
+      (update-in rules [:layers :transmutation]
+                 (fn [t]
+                   (cond-> (merge transmutation-defaults t)
+                     (not (table-fits? (:table t) k))
+                     (assoc :table (transmutation-table :cycle k))))))
+    (update rules :layers dissoc :transmutation)))
 
 (defn with-evolution
   "Turn the evolution layer on (with default settings) or off."
@@ -125,9 +180,11 @@
 (defn with-color-count
   "Change the number of types: new colours and a new matrix of the right size."
   [rules generator k]
-  (assoc rules
-         :colors (palette/colors k)
-         :matrix (generate-matrix generator k)))
+  (cond-> (assoc rules
+                 :colors (palette/colors k)
+                 :matrix (generate-matrix generator k))
+    (get-in rules [:layers :transmutation])
+    (assoc-in [:layers :transmutation :table] (transmutation-table :cycle k))))
 
 ;; ---------------------------------------------------------------------------
 ;; Validation
@@ -192,17 +249,51 @@
             (first lim) " to " (second lim)
             (when (some? v) (str ", not " (pr-str v))))))))
 
-(defn- check-layers [{:keys [layers]}]
+(defn- check-transmutation [tm k]
+  (cond
+    (nil? tm) []
+    (not (map? tm)) [":layers :transmutation should be a map, like {:rate 2.0}"]
+    :else
+    (concat
+     (for [[key lim] transmutation-limits
+           :let [v (get tm key)]
+           :when (not (number-in? v lim))]
+       (str ":layers :transmutation " (pr-str key) " should be a number from "
+            (first lim) " to " (second lim)
+            (when (some? v) (str ", not " (pr-str v)))))
+     (let [table (:table tm)]
+       (cond
+         (not (table-fits? table k))
+         [(str ":layers :transmutation :table should be " k "×" k
+               ", one row and one column per colour")]
+         :else
+         (for [[i row] (map-indexed vector table)
+               [j v]   (map-indexed vector row)
+               :when (not (number-in? v [0 1]))]
+           (str ":layers :transmutation :table row " i " column " j
+                " should be a number from 0 to 1, not " (pr-str v))))))))
+
+(defn- check-layers [{:keys [layers colors]}]
   (if (map? layers)
-    (check-evolution (:evolution layers))
+    (concat (check-evolution (:evolution layers))
+            (check-transmutation (:transmutation layers) (count colors)))
     [":layers should be a map"]))
 
 (defn- fill-layers
-  "Fill in missing settings of the layers that have defaults."
+  "Fill in missing settings of the layers that have defaults. A missing
+  transmutation table becomes the cycle pattern."
   [rules]
-  (if (map? (get-in rules [:layers :evolution]))
-    (update-in rules [:layers :evolution] #(merge evolution-defaults %))
-    rules))
+  (cond-> rules
+    (map? (get-in rules [:layers :evolution]))
+    (update-in [:layers :evolution] #(merge evolution-defaults %))
+
+    (and (map? (get-in rules [:layers :transmutation]))
+         (vector? (:colors rules)))
+    (update-in [:layers :transmutation]
+               (fn [t]
+                 (cond-> (merge transmutation-defaults t)
+                   (not (contains? t :table))
+                   (assoc :table (transmutation-table :cycle (count (:colors rules)))))))))
 
 (defn- layer-warnings [{:keys [layers]}]
   (when (map? layers)
@@ -272,9 +363,22 @@
        (str/join "\n          "
                  (for [[k v] (sort-by key layers)]
                    (str (pr-str k) " "
-                        (if (= k :evolution)
+                        (cond
+                          (and (= k :evolution) (map? v))
                           (fmt-map v [:fitness :mutation :interval :replace])
-                          (pr-str v)))))
+
+                          (and (= k :transmutation) (map? v) (vector? (:table v))
+                               (every? #(and (vector? %) (every? number? %)) (:table v)))
+                          (str (let [head (fmt-map (dissoc v :table) [:rate :contact])]
+                                 ;; drop the closing brace; :table follows
+                                 (subs head 0 (dec (count head))))
+                               "\n           :table ["
+                               (str/join "\n                   "
+                                         (map #(str "[" (str/join " " (map fmt-cell %)) "]")
+                                              (:table v)))
+                               "]}")
+
+                          :else (pr-str v)))))
        "}"))
 
 (defn format-edn

@@ -134,7 +134,33 @@
                                          :anchorX 0.5
                                          :anchorY 0.5
                                          :tint    (nth tints (aget types i) 0xffffff)})))
-    (swap! !pixi assoc :world world :colors colors)))
+    (swap! !pixi assoc
+           :world world
+           :colors colors
+           :tints tints
+           ;; the types the sprites are tinted for, to spot transmutations
+           :drawn (js/Uint8Array.from types))))
+
+(defn- retint-changed!
+  "Re-tint sprites whose particle changed type since the last frame. Tint
+  is a static property, so the container needs an update when any did."
+  [world]
+  (let [state         @!pixi
+        tints         (:tints state)
+        ^js drawn     (:drawn state)
+        ^js container (:container state)
+        {:keys [n types]} world
+        particles (.-particleChildren container)]
+    (loop [i 0 changed? false]
+      (if (< i n)
+        (let [t (aget types i)]
+          (if (== t (aget drawn i))
+            (recur (inc i) changed?)
+            (do (aset drawn i t)
+                (set! (.-tint ^js (aget particles i)) (nth tints t 0xffffff))
+                (recur (inc i) true))))
+        (when changed?
+          (.update container))))))
 
 (defn draw!
   "Copy positions from the world onto the sprites, styled by the rule map's
@@ -145,9 +171,10 @@
         ^js container (:container state)
         ^js fade      (:fade state)]
     (when container
-      (when-not (and (identical? world (:world state))
-                     (= colors (:colors state)))
-        (rebuild-particles! world colors))
+      (if-not (and (identical? world (:world state))
+                   (= colors (:colors state)))
+        (rebuild-particles! world colors)
+        (retint-changed! world))
       (let [{:keys [n xs ys]} world
             {:keys [trail glow]} look
             ^js screen     (.-screen app)

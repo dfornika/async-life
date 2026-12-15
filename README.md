@@ -25,7 +25,7 @@ Live: https://dfornika.github.io/async-life/
   The Controls tab has rule generators, a clickable attraction-matrix
   editor and sliders. The Rules (EDN) tab has a live editor for the whole
   rule map, saved rule sets (kept in the browser), share links and
-  .edn files. The Evolution tab turns on and tunes evolution. The panel hides with its Hide button or the H key, and the
+  .edn files. The Evolution and Transmutation tabs turn on and tune those layers. The panel hides with its Hide button or the H key, and the
   canvas then fills the window.
 
 ## The rule map
@@ -74,10 +74,29 @@ the average genome of each colour against the starting matrix, and "Keep
 evolved rules" makes that average the new matrix so it can be saved or
 shared. Changing the matrix restarts evolution from it.
 
-Planned layers: `:drift` (the matrix wanders over time), `:energy` (food,
-birth and death) and `:transmutation` (colours convert on contact). Their
-keys are kept in the map, and the editor notes that they have no effect
-yet.
+**Transmutation** (the Transmutation tab, or the `:transmutation` key):
+
+```clojure
+:layers {:transmutation {:rate 2.0       ; conversions per second per touch at a table value of 1
+                         :contact 0.5    ; how close counts as touching, as a fraction of reach
+                         :table [[0 1 0] ; row i, column j: how fast colour i turns into
+                                 [0 0 1] ; colour j when touched by it, from 0 to 1
+                                 [1 0 0]]}}
+```
+
+Each step, a particle touched by colours that can convert it changes, with
+a probability that grows with the summed rates, into the colour of one of
+those particles (picked in proportion to its rate). It also takes that
+particle's genome, so transmutation and evolution work together: a
+successful colour spreads its rules. The table above is the "cycle"
+pattern, like rock, paper, scissors, which makes travelling waves and
+spirals; the tab also has reverse, random and clear patterns, a clickable
+table and a live bar of how many particles each colour has. Changing the
+number of colours resets the table to the cycle pattern.
+
+Planned layers: `:drift` (the matrix wanders over time) and `:energy`
+(food, birth and death). Their keys are kept in the map, and the editor
+notes that they have no effect yet.
 
 ## Development
 
