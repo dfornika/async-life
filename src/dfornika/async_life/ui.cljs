@@ -4,6 +4,7 @@
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
             [dfornika.async-life.sim :as sim]
+            [dfornika.async-life.history :as history]
             [dfornika.async-life.state :as state]
             [dfornika.async-life.view :as view]))
 
@@ -75,6 +76,31 @@
                   nil)]
     (fn []
       [:div.stage {:ref ref-fn :title "Scroll to zoom, drag to pan, double-click to reset"}])))
+
+(defn population-chart
+  "Each colour's share of the particles over the last stretch of simulated
+  time, stacked, over the corner of the canvas."
+  []
+  (when (:chart? @state/app)
+    (let [samples @state/!history
+          colors  (:colors (state/current-rules))
+          w 300 h 72]
+      [:div.chart
+       [:div.chart-head
+        [:span "Population"
+         (when-let [gone (seq (history/extinct samples))]
+           [:span.extinct (str " · " (count gone) " died out")])]
+        [:button.chart-close {:on-click   state/toggle-chart!
+                              :title      "Hide the chart (C)"
+                              :aria-label "Hide the population chart"}
+         "×"]]
+       (if (and (< 1 (count samples)) (= (count colors) (count (peek samples))))
+         (into [:svg {:view-box              (str "0 0 " w " " h)
+                      :preserve-aspect-ratio "none"}]
+               (map (fn [c path] [:path {:d path :fill c}])
+                    colors
+                    (history/stacked-areas samples w h)))
+         [:div.chart-empty "Collecting…"])])))
 
 (defn view-badge
   "Shown over the canvas while zoomed or panned."
@@ -179,6 +205,11 @@
     [slider {:label "Trails" :path [:look :trail] :min 0 :max 0.95 :step 0.05
              :fmt (fmt-fixed 2)}]
     [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]
+    [:label.check
+     [:input {:type      "checkbox"
+              :checked   (boolean (:chart? @state/app))
+              :on-change state/toggle-chart!}]
+     " Population chart (C)"]
     [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to reset."]]])
 
 ;; ---------------------------------------------------------------------------
@@ -530,5 +561,6 @@
      [:div.stage-wrap
       [stage]
       [view-badge]
+      [population-chart]
       (when-not open? [show-panel-button])]
      (when open? [panel])]))

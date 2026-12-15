@@ -16,6 +16,8 @@
            :speed     1.0
            ;; false hides the control panel so the canvas fills the window
            :panel-open? true
+           ;; the population chart over the canvas (C toggles it)
+           :chart?    true
            :tab       :controls
            ;; which matrix generator "New rules" and the colour slider use
            :generator :random
@@ -28,6 +30,9 @@
            :notice    nil}))
 
 (defonce !world (atom nil))
+
+;; particles per colour over time, for the chart (see history.cljs)
+(defonce !history (r/atom []))
 
 (defonce stats (r/atom {:fps 0}))
 
@@ -45,6 +50,7 @@
   (let [rs     (current-rules)
         ;; keep the current shape so the new world fits the canvas at once
         aspect (if-let [w @!world] (/ (sim/width w) (sim/height w)) 1.0)]
+    (reset! !history [])
     (reset! !world (-> (sim/make-world (get-in rs [:world :particles])
                                        (rules/color-count rs)
                                        aspect)
@@ -135,6 +141,9 @@
 
 (defn toggle-running! []
   (swap! app update :running? not))
+
+(defn toggle-chart! []
+  (swap! app update :chart? not))
 
 (defn toggle-panel! []
   (swap! app update :panel-open? not)
@@ -237,13 +246,17 @@
         (and el (.-isContentEditable el)))))
 
 (defn- on-key-down
-  "H shows or hides the panel. Ignored while typing or with modifier keys."
+  "H shows or hides the panel, C the population chart. Ignored while typing
+  or with modifier keys."
   [^js e]
-  (when (and (= "h" (some-> (.-key e) .toLowerCase))
-             (not (or (.-metaKey e) (.-ctrlKey e) (.-altKey e)))
-             (not (typing? e)))
+  (when-let [action (and (not (or (.-metaKey e) (.-ctrlKey e) (.-altKey e)))
+                         (not (typing? e))
+                         (case (some-> (.-key e) .toLowerCase)
+                           "h" toggle-panel!
+                           "c" toggle-chart!
+                           nil))]
     (.preventDefault e)
-    (toggle-panel!)))
+    (action)))
 
 (defonce ^:private started? (atom false))
 
