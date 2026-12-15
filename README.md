@@ -25,7 +25,7 @@ Live: https://dfornika.github.io/async-life/
   The Controls tab has rule generators, a clickable attraction-matrix
   editor and sliders. The Rules (EDN) tab has a live editor for the whole
   rule map, saved rule sets (kept in the browser), share links and
-  .edn files. The panel hides with its Hide button or the H key, and the
+  .edn files. The Evolution tab turns on and tunes evolution. The panel hides with its Hide button or the H key, and the
   canvas then fills the window.
 
 ## The rule map
@@ -51,12 +51,33 @@ Missing sections are filled with defaults, and the editor lists anything
 out of range before it lets you apply. A share link carries the whole map
 in the URL fragment (`#rules=...`), so it needs no server.
 
-`:layers` is reserved for optional dynamic rules layered on top of the
-matrix: one key per layer, such as `:drift` (the matrix wanders over
-time), `:evolution` (particles carry and mutate their own rules),
-`:energy` (food, birth and death) and `:transmutation` (colours convert
-on contact). None are implemented yet; a layer key is kept in the map,
-and the editor notes that it has no effect.
+`:layers` holds optional dynamic rules layered on top of the matrix, one
+key per layer. A layer is on when its key is present, so existing rule
+maps behave as before.
+
+**Evolution** (the Evolution tab, or the `:evolution` key):
+
+```clojure
+:layers {:evolution {:fitness :crowd   ; :crowd, :kin (own colour) or :speed
+                     :mutation 0.05    ; up to ± this much change per gene per copy
+                     :interval 1.0     ; seconds of simulated time between selections
+                     :replace 0.05}}   ; fraction of each colour replaced each time
+```
+
+Each particle carries its own genome: a copy of its colour's row of the
+matrix, which is what it actually uses. Fitness builds up between
+selections (neighbours within reach, neighbours of its own colour, or
+distance moved). At each selection, within every colour, the least fit
+are replaced by copies of the fittest with small random mutations, born
+beside their parent. Colour counts never change. The Evolution tab shows
+the average genome of each colour against the starting matrix, and "Keep
+evolved rules" makes that average the new matrix so it can be saved or
+shared. Changing the matrix restarts evolution from it.
+
+Planned layers: `:drift` (the matrix wanders over time), `:energy` (food,
+birth and death) and `:transmutation` (colours convert on contact). Their
+keys are kept in the map, and the editor notes that they have no effect
+yet.
 
 ## Development
 

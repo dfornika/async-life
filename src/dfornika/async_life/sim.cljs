@@ -10,6 +10,12 @@
   a rule map behaves the same whatever the shape of the window: `reshape!`
   stretches it to match the canvas without changing particle density.
 
+  Each particle carries its own copy of its type's matrix row, its genome,
+  and forces are read from that. Normally every genome equals the matrix.
+  With evolution on, `evolve!` scores particles and replaces the least fit
+  of each type with mutated copies of the fittest, so genomes drift apart
+  from the matrix they started as.
+
   The state lives in typed arrays and is updated in place, so the hot loop
   stays allocation-free. This namespace has no rendering or npm deps, so
   it can be tested under node.")
@@ -37,18 +43,22 @@
                              (- 1.0 beta))))
     :else      0.0))
 
+;; These are single-arity on purpose: a multi-arity fn called from the hot
+;; loop goes through an `arguments` dispatcher in non-static builds, which
+;; halves the speed.
+
 (defn wrap-delta
   "Shortest signed difference between two coordinates on a torus whose side
-  is `len` (default 1)."
-  ([d] (- d (js/Math.round d)))
-  ([d len] (- d (* len (js/Math.round (/ d len))))))
+  is `len`."
+  [d len]
+  (- d (* len (js/Math.round (/ d len)))))
 
 (defn wrap-pos
-  "Wrap a coordinate back into [0, len) (default [0, 1))."
-  ([x] (- x (js/Math.floor x)))
-  ([x len] (let [p (- x (* len (js/Math.floor (/ x len))))]
-             ;; float rounding can land exactly on len
-             (if (< p len) p 0.0))))
+  "Wrap a coordinate back into [0, len)."
+  [x len]
+  (let [p (- x (* len (js/Math.floor (/ x len))))]
+    ;; float rounding can land exactly on len
+    (if (< p len) p 0.0)))
 
 ;; ---------------------------------------------------------------------------
 ;; Attraction matrices
@@ -129,7 +139,17 @@
       :types   types
       :cell-of (js/Int32Array. n)
       :order   (js/Int32Array. n)
-      :matrix  (js/Float32Array. (* k k))})))
+      :matrix  (js/Float32Array. (* k k))
+      ;; particle i's genome is genes[i*k .. i*k+k): how it reacts to each
+      ;; type. All zero until `set-matrix!` fills them in.
+      :genes   (js/Float32Array. (* n k))
+      ;; neighbours within reach in the last step: all, and same type
+      :nbrs    (js/Float32Array. n)
+      :kins    (js/Float32Array. n)
+      ;; fitness gathered since the last selection
+      :score   (js/Float64Array. n)
+      ;; [seconds since the last selection, generations so far]
+      :clock   (js/Float64Array. 2)})))
 
 (defn reshape!
   "Stretch the world to `aspect` (width / height), moving every particle
@@ -149,43 +169,62 @@
         (aset size 1 h')))
     world))
 
+(defn reset-genes!
+  "Give every particle its type's row of the matrix, and restart evolution."
+  [world]
+  (let [{:keys [n k types matrix genes score clock]} world]
+    (dotimes [i n]
+      (let [row (* k (aget types i))
+            gi  (* k i)]
+        (dotimes [c k]
+          (aset genes (+ gi c) (aget matrix (+ row c))))
+        (aset score i 0.0)))
+    (aset clock 0 0.0)
+    (aset clock 1 0.0)
+    world))
+
 (defn set-matrix!
-  "Copy attraction matrix `m` (vector of vectors) into the world."
+  "Copy attraction matrix `m` (vector of vectors) into the world. Every
+  genome is reset to it, so this also restarts evolution."
   [world m]
   (let [{:keys [k matrix]} world]
     (dotimes [i k]
       (dotimes [j k]
         (aset matrix (+ (* i k) j) (double (get-in m [i j] 0.0)))))
-    world))
+    (reset-genes! world)))
 
 ;; ---------------------------------------------------------------------------
 ;; Forces
 
 (defn compute-forces-brute!
-  "O(n²) reference implementation. Writes un-scaled forces into :fxs/:fys."
+  "O(n²) reference implementation. Writes un-scaled forces into :fxs/:fys
+  and neighbour counts into :nbrs/:kins."
   [world {:keys [r-max beta]}]
-  (let [{:keys [n k xs ys types matrix fxs fys]} world
+  (let [{:keys [n k xs ys types genes fxs fys nbrs kins]} world
         w (width world)
         h (height world)]
     (dotimes [i n]
-      (let [xi  (aget xs i)
-            yi  (aget ys i)
-            row (* k (aget types i))]
-        (loop [j 0 fx 0.0 fy 0.0]
+      (let [xi (aget xs i)
+            yi (aget ys i)
+            ti (aget types i)
+            gi (* k i)]
+        (loop [j 0 fx 0.0 fy 0.0 nb 0 kn 0]
           (if (< j n)
             (if (== i j)
-              (recur (inc j) fx fy)
+              (recur (inc j) fx fy nb kn)
               (let [rx (wrap-delta (- (aget xs j) xi) w)
                     ry (wrap-delta (- (aget ys j) yi) h)
                     r  (js/Math.sqrt (+ (* rx rx) (* ry ry)))]
                 (if (and (> r 0.0) (< r r-max))
-                  (let [f (force-kernel (/ r r-max)
-                                        (aget matrix (+ row (aget types j)))
-                                        beta)]
-                    (recur (inc j) (+ fx (* (/ rx r) f)) (+ fy (* (/ ry r) f))))
-                  (recur (inc j) fx fy))))
+                  (let [tj (aget types j)
+                        f  (force-kernel (/ r r-max) (aget genes (+ gi tj)) beta)]
+                    (recur (inc j) (+ fx (* (/ rx r) f)) (+ fy (* (/ ry r) f))
+                           (inc nb) (if (== ti tj) (inc kn) kn)))
+                  (recur (inc j) fx fy nb kn))))
             (do (aset fxs i fx)
-                (aset fys i fy))))))
+                (aset fys i fy)
+                (aset nbrs i nb)
+                (aset kins i kn))))))
     world))
 
 (defn grid-size
@@ -225,7 +264,7 @@
   "Same result as `compute-forces-brute!`, but only looks at the 3×3 block
   of grid cells around each particle. Needs at least 3 cells per side."
   [world {:keys [r-max beta]}]
-  (let [{:keys [n k xs ys types matrix fxs fys cell-of order]} world
+  (let [{:keys [n k xs ys types genes fxs fys nbrs kins cell-of order]} world
         w      (width world)
         h      (height world)
         gx     (grid-size r-max w)
@@ -234,33 +273,42 @@
     (dotimes [i n]
       (let [xi  (aget xs i)
             yi  (aget ys i)
-            row (* k (aget types i))
+            ti  (aget types i)
+            gi  (* k i)
             c   (aget cell-of i)
             cx  (js-mod c gx)
             cy  (quot c gx)]
         (aset fxs i 0.0)
         (aset fys i 0.0)
+        (aset nbrs i 0)
+        (aset kins i 0)
         (dotimes [oy 3]
           (dotimes [ox 3]
             (let [nc  (+ (* gx (js-mod (+ cy oy -1 gy) gy))
                          (js-mod (+ cx ox -1 gx) gx))
                   end (aget starts (inc nc))]
-              (loop [s (aget starts nc) fx (aget fxs i) fy (aget fys i)]
+              (loop [s  (aget starts nc)
+                     fx (aget fxs i)
+                     fy (aget fys i)
+                     nb (aget nbrs i)
+                     kn (aget kins i)]
                 (if (< s end)
                   (let [j (aget order s)]
                     (if (== i j)
-                      (recur (inc s) fx fy)
+                      (recur (inc s) fx fy nb kn)
                       (let [rx (wrap-delta (- (aget xs j) xi) w)
                             ry (wrap-delta (- (aget ys j) yi) h)
                             r  (js/Math.sqrt (+ (* rx rx) (* ry ry)))]
                         (if (and (> r 0.0) (< r r-max))
-                          (let [f (force-kernel (/ r r-max)
-                                                (aget matrix (+ row (aget types j)))
-                                                beta)]
-                            (recur (inc s) (+ fx (* (/ rx r) f)) (+ fy (* (/ ry r) f))))
-                          (recur (inc s) fx fy)))))
+                          (let [tj (aget types j)
+                                f  (force-kernel (/ r r-max) (aget genes (+ gi tj)) beta)]
+                            (recur (inc s) (+ fx (* (/ rx r) f)) (+ fy (* (/ ry r) f))
+                                   (inc nb) (if (== ti tj) (inc kn) kn)))
+                          (recur (inc s) fx fy nb kn)))))
                   (do (aset fxs i fx)
-                      (aset fys i fy)))))))))
+                      (aset fys i fy)
+                      (aset nbrs i nb)
+                      (aset kins i kn)))))))))
     world))
 
 (defn compute-forces!
@@ -272,11 +320,101 @@
     (compute-forces-brute! world params)))
 
 ;; ---------------------------------------------------------------------------
+;; Evolution
+
+(def fitness-kinds
+  "Ways to score a particle, in the order the UI shows them."
+  [[:crowd "Crowds"     "Most neighbours of any colour"]
+   [:kin   "Own colour" "Most neighbours of its own colour"]
+   [:speed "Speed"      "Moves the most"]])
+
+(defn- clamp-unit [v] (-> v (max -1.0) (min 1.0)))
+
+(defn select!
+  "One round of selection. Within each type, the `replace` fraction with the
+  lowest :score are replaced by copies of the same number with the highest:
+  genome plus up to ±`mutation` noise per gene, born next to the parent with
+  its velocity. Types (so colour counts) never change. Scores are reset."
+  [world {:keys [r-max beta]} {:keys [mutation] fraction :replace}]
+  (let [{:keys [n k types genes score xs ys vxs vys]} world
+        w      (width world)
+        h      (height world)
+        spread (* 0.5 beta r-max)
+        groups (let [a (make-array k)]
+                 (dotimes [t k] (aset a t #js []))
+                 a)]
+    (dotimes [i n]
+      (.push (aget groups (aget types i)) i))
+    (dotimes [t k]
+      (let [^js g (aget groups t)
+            m     (.-length g)
+            r     (min (js/Math.floor (* fraction m)) (quot m 2))]
+        (when (pos? r)
+          (.sort g (fn [a b] (- (aget score b) (aget score a))))
+          (dotimes [q r]
+            (let [parent (aget g q)
+                  child  (aget g (- m 1 q))
+                  gp     (* k parent)
+                  gc     (* k child)]
+              (dotimes [c k]
+                (aset genes (+ gc c)
+                      (clamp-unit (+ (aget genes (+ gp c))
+                                     (* mutation (rand-unit))))))
+              (aset xs child (wrap-pos (+ (aget xs parent) (* spread (rand-unit))) w))
+              (aset ys child (wrap-pos (+ (aget ys parent) (* spread (rand-unit))) h))
+              (aset vxs child (aget vxs parent))
+              (aset vys child (aget vys parent)))))))
+    (dotimes [i n] (aset score i 0.0))
+    world))
+
+(defn evolve!
+  "Add this step's fitness to every particle's score, and run `select!`
+  once every `interval` seconds of simulated time."
+  [world {:keys [dt] :as params} {:keys [fitness interval] :as evolution}]
+  (let [{:keys [n nbrs kins vxs vys score clock]} world]
+    (case fitness
+      :kin   (dotimes [i n] (aset score i (+ (aget score i) (aget kins i))))
+      :speed (dotimes [i n]
+               (let [vx (aget vxs i) vy (aget vys i)]
+                 (aset score i (+ (aget score i) (js/Math.sqrt (+ (* vx vx) (* vy vy)))))))
+      (dotimes [i n] (aset score i (+ (aget score i) (aget nbrs i)))))
+    (aset clock 0 (+ (aget clock 0) dt))
+    (when (>= (aget clock 0) interval)
+      (select! world params evolution)
+      (aset clock 0 0.0)
+      (aset clock 1 (inc (aget clock 1))))
+    world))
+
+(defn generation [world] (aget (:clock world) 1))
+
+(defn mean-genomes
+  "The average genome of each type, as a k×k matrix. A type with no
+  particles keeps its matrix row."
+  [world]
+  (let [{:keys [n k types genes matrix]} world
+        sums   (js/Float64Array. (* k k))
+        counts (js/Int32Array. k)]
+    (dotimes [i n]
+      (let [t (aget types i)]
+        (aset counts t (inc (aget counts t)))
+        (dotimes [c k]
+          (aset sums (+ (* k t) c) (+ (aget sums (+ (* k t) c)) (aget genes (+ (* k i) c)))))))
+    (mapv (fn [t]
+            (mapv (fn [c]
+                    (let [cnt (aget counts t)]
+                      (if (pos? cnt)
+                        (/ (aget sums (+ (* k t) c)) cnt)
+                        (aget matrix (+ (* k t) c)))))
+                  (range k)))
+          (range k))))
+
+;; ---------------------------------------------------------------------------
 ;; Integration
 
 (defn step!
-  "Advance the world by one time step, in place."
-  [world {:keys [r-max dt friction-half-life force-factor] :as params}]
+  "Advance the world by one time step, in place. With an :evolution map in
+  `params`, also runs `evolve!`."
+  [world {:keys [r-max dt friction-half-life force-factor evolution] :as params}]
   (compute-forces! world params)
   (let [{:keys [n xs ys vxs vys fxs fys]} world
         w        (width world)
@@ -290,4 +428,6 @@
         (aset vys i vy)
         (aset xs i (wrap-pos (+ (aget xs i) (* dt vx)) w))
         (aset ys i (wrap-pos (+ (aget ys i) (* dt vy)) h))))
+    (when evolution
+      (evolve! world params evolution))
     world))

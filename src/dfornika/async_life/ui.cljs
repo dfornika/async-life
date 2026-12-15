@@ -116,6 +116,90 @@
     [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]]])
 
 ;; ---------------------------------------------------------------------------
+;; Evolution tab
+
+(defn- fmt-percent [v] (str (js/Math.round (* 100 v)) "%"))
+
+(defn fitness-choice []
+  (let [current (:fitness (rules/evolution (state/current-rules)))]
+    (into [:div.presets]
+          (for [[id label title] sim/fitness-kinds]
+            [:button {:class    (when (= id current) "active")
+                      :title    title
+                      :on-click #(state/set-rule! [:layers :evolution :fitness] id)}
+             label]))))
+
+(defn evolution-settings []
+  (let [on? (some? (rules/evolution (state/current-rules)))]
+    [:section
+     [:h2 "Evolution"]
+     [:p.hint
+      "Each particle carries its own copy of its colour's row of the matrix. "
+      "Every so often the least fit of each colour are replaced by mutated "
+      "copies of the fittest, born beside their parent."]
+     [:div.toolbar
+      [:button {:class    (when on? "active")
+                :on-click #(state/set-evolution! (not on?))}
+       (if on? "Evolution on" "Turn on evolution")]]
+     (when on?
+       [:<>
+        [:h2 "Fittest means"]
+        [fitness-choice]
+        [slider {:label "Mutation" :path [:layers :evolution :mutation]
+                 :min 0 :max 0.3 :step 0.01 :fmt (fmt-fixed 2)}]
+        [slider {:label "Select every" :path [:layers :evolution :interval]
+                 :min 0.2 :max 5 :step 0.1 :fmt #(str (.toFixed % 1) " s")}]
+        [slider {:label "Replaced each time" :path [:layers :evolution :replace]
+                 :min 0.01 :max 0.25 :step 0.01 :fmt fmt-percent}]])]))
+
+(defn- change-style [delta]
+  ;; outline cells that moved away from the starting matrix
+  (let [a (min 1 (* 2 (js/Math.abs delta)))]
+    {:box-shadow (str "inset 0 0 0 2px rgba(255, 255, 255, " a ")")}))
+
+(defn evolved-matrix []
+  (let [{:keys [colors matrix]} (state/current-rules)
+        {:keys [generation mean]} (:evolution @state/stats)
+        k      (count colors)
+        swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
+                                             :color      (nth colors i)}}])]
+    [:section
+     [:h2 "Evolved rules"]
+     (if-not (and mean (= k (count mean)))
+       [:p.hint "Turn on evolution to watch the rules change. The average "
+        "genome of each colour shows here, next to where it started."]
+       [:<>
+        [:p.generation "Generation " generation]
+        (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
+               [:div.corner]]
+              (concat
+               (map swatch (range k))
+               (mapcat
+                (fn [i]
+                  (cons
+                   (swatch i)
+                   (for [j (range k)
+                         :let [v     (get-in mean [i j])
+                               start (get-in matrix [i j])]]
+                     [:div.cell.readonly
+                      {:style (merge (cell-style v) (change-style (- v start)))
+                       :title (str "Started at " (.toFixed start 2)
+                                   ", now " (.toFixed v 2) " on average")}
+                      (.toFixed v 1)])))
+                (range k))))
+        [:p.hint "Average of each colour's genomes. A white outline means it "
+         "moved away from the starting rules."]
+        [:div.toolbar
+         [:button {:on-click state/keep-evolved!
+                   :title    "Make these the matrix, so you can save or share them"}
+          "Keep evolved rules"]]])]))
+
+(defn evolution-tab []
+  [:<>
+   [evolution-settings]
+   [evolved-matrix]])
+
+;; ---------------------------------------------------------------------------
 ;; Rules (EDN) tab
 
 (defn- apply-shortcut? [^js e]
@@ -224,7 +308,7 @@
 (defn tabs []
   (let [tab (:tab @state/app)]
     (into [:div.tabs]
-          (for [[id label] [[:controls "Controls"] [:edn "Rules (EDN)"]]]
+          (for [[id label] [[:controls "Controls"] [:evolution "Evolution"] [:edn "Rules (EDN)"]]]
             [:button {:class    (when (= id tab) "active")
                       :on-click #(state/set-tab! id)}
              label]))))
@@ -245,11 +329,16 @@
                           :aria-label "Hide controls"
                           :on-click   state/toggle-panel!}
       "Hide"]]
-    [:p.subtitle (:name (state/current-rules))]
+    (let [rs (state/current-rules)]
+      [:p.subtitle (:name rs)
+       (when (rules/evolution rs)
+         [:span.evolving " · evolving, generation "
+          (get-in @state/stats [:evolution :generation] 0)])])
     [toolbar]
     [tabs]]
    (case (:tab @state/app)
-     :edn [edn-tab]
+     :edn       [edn-tab]
+     :evolution [evolution-tab]
      [controls-tab])])
 
 (defn show-panel-button []

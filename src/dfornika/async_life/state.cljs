@@ -79,6 +79,20 @@
 (defn zero-cell! [i j]
   (swap! app assoc-in [:rules :matrix i j] 0.0))
 
+(defn set-evolution!
+  "Turn the evolution layer on (default settings) or off."
+  [on?]
+  (swap! app update :rules rules/with-evolution on?))
+
+(defn keep-evolved!
+  "Make the population's average genomes the new matrix. Every particle
+  then starts again from that, so evolution carries on from there."
+  []
+  (when-let [mean (:mean (:evolution @stats))]
+    (swap! app assoc-in [:rules :matrix]
+           (mapv (fn [row] (mapv #(rules/round-to % 0.01) row)) mean))
+    (swap! stats dissoc :evolution)))
+
 ;; ---------------------------------------------------------------------------
 ;; UI state
 
@@ -173,7 +187,10 @@
           (not= (rules/color-count ro) (rules/color-count rn)))
       (respawn!)
 
-      (not= (:matrix ro) (:matrix rn))
+      ;; a new matrix, or evolution switched on or off, starts every
+      ;; genome again from the matrix
+      (or (not= (:matrix ro) (:matrix rn))
+          (not= (some? (rules/evolution ro)) (some? (rules/evolution rn))))
       (some-> @!world (sim/set-matrix! (:matrix rn))))))
 
 (defn- typing? [^js e]

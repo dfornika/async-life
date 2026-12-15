@@ -55,13 +55,38 @@
     (is (some #(str/includes? % "isn't implemented yet") warnings))
     (is (some #(str/includes? % "Unknown layer :wobble") warnings))))
 
+(deftest evolution-layer
+  (let [base (rules/generate :random 3)]
+    (testing "off unless present"
+      (is (nil? (:evolution (rules/sim-params base)))))
+    (testing "an empty map turns it on with defaults, and it isn't flagged"
+      (let [{:keys [rules errors warnings]} (rules/validate (assoc base :layers {:evolution {}}))]
+        (is (empty? errors))
+        (is (empty? warnings))
+        (is (= rules/evolution-defaults (get-in rules [:layers :evolution])))
+        (is (= rules/evolution-defaults (:evolution (rules/sim-params rules))))))
+    (testing "settings are checked"
+      (let [errs (:errors (rules/validate (assoc base :layers {:evolution {:fitness :luck
+                                                                           :mutation 2}})))]
+        (is (some #(str/includes? % ":fitness should be one of") errs))
+        (is (some #(str/includes? % ":mutation should be a number") errs)))
+      (is (seq (:errors (rules/validate (assoc base :layers {:evolution true}))))))
+    (testing "with-evolution turns it on and off, keeping settings"
+      (let [on (rules/with-evolution (assoc base :layers {:evolution {:mutation 0.2}}) true)]
+        (is (= 0.2 (get-in on [:layers :evolution :mutation])))
+        (is (= :crowd (get-in on [:layers :evolution :fitness])))
+        (is (nil? (rules/evolution (rules/with-evolution on false))))))))
+
 (deftest parse-reports-bad-edn
   (is (some #(str/includes? % "Couldn't read") (:errors (rules/parse "{:colors ["))))
   (is (not (valid? (rules/parse "")))))
 
 (deftest formatted-edn-round-trips
   (doseq [k [2 5 8]]
-    (let [r      (assoc (rules/generate :random k) :layers {:drift {:speed 0.1}} :notes "hi")
+    (let [r      (assoc (rules/generate :random k)
+                          :layers {:drift     {:speed 0.1}
+                                   :evolution {:fitness :kin :mutation 0.12 :interval 2.5 :replace 0.1}}
+                          :notes "hi")
           text   (rules/format-edn r)
           parsed (rules/parse text)]
       (is (valid? parsed) text)

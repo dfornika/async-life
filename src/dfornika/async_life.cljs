@@ -24,7 +24,12 @@
         (sim/step! world (rules/sim-params rs)))
       (render/draw! world rs))
     (when (zero? (mod (swap! !frame inc) 30))
-      (swap! state/stats assoc :fps (js/Math.round (.-FPS ticker))))))
+      (swap! state/stats assoc
+             :fps (js/Math.round (.-FPS ticker))
+             ;; what evolution has done so far, for the Evolution tab
+             :evolution (when (and world (rules/evolution rs))
+                          {:generation (sim/generation world)
+                           :mean       (sim/mean-genomes world)})))))
 
 (defn mount! []
   (rdomc/render @root [ui/app]))
