@@ -78,6 +78,7 @@
              ;; the matrix a script is using right now, for the Script tab
              :script (when (and world (script-rt/running?))
                        {:matrix (sim/matrix-of world)
+                        :out    (script-rt/output)
                         :t      (script-rt/clock)})))))
 
 (defn mount! []

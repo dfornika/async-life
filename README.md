@@ -23,11 +23,14 @@ Live: https://dfornika.github.io/async-life/
   the simulation reads it every frame.
 - **UI** (`ui.cljs`, `state.cljs`, `persist.cljs`): Reagent 2 on React 19.
   The Controls tab has rule generators, a clickable attraction-matrix
-  editor and sliders. The Rules (EDN) tab has a live editor for the whole
-  rule map, saved rule sets (kept in the browser), share links and
-  .edn files. The Evolution and Transmutation tabs turn on and tune those
-  layers. The panel hides with its Hide button or the H key, and the
-  canvas then fills the window. A Speed slider under the toolbar runs the
+  editor and sliders. The Rules (EDN) tab shows the whole rule map as
+  EDN and follows it as the rules change; Edit pauses it so you can edit
+  the text, then Apply or Cancel. It also has saved rule sets (kept in
+  the browser), share links and .edn files. The Evolution and
+  Transmutation tabs turn on and tune those layers. The panel hides with
+  its Hide button or the H key, and the canvas then fills the window.
+  Drag the panel's left edge to resize it (double-click to reset); the
+  width is kept for next time. A Speed slider under the toolbar runs the
   simulation from stopped to 4× (below 1× each step is shorter, above it
   more steps run per frame).
 - **Zoom and pan** (`view.cljs`): scroll on the canvas to zoom toward the
@@ -133,8 +136,10 @@ many particles each colour has. It returns any of `:matrix`, `:table`,
 `:state` to be handed back next time. A new matrix shifts every genome by
 the same amount, so it works with evolution. The tab has seven examples
 (Drift, Breathe, Chase wheel, Seasons, Rescue the rare, Mob the leader,
-Heartbeat), a live view of the matrix the script is using, and a list of
-the inputs, outputs and helpers. `src/dfornika/async_life/script.cljs`
+Heartbeat), a live view of everything the script is using (the matrix,
+the physics and transmutation settings, and the transmutation table, next
+to the rule map's own values), and a list of the inputs, outputs and
+helpers. `src/dfornika/async_life/script.cljs`
 documents them in full.
 
 The Script tab has a second mode, **Per colour**, where each colour gets
@@ -187,6 +192,12 @@ Tests (the physics and palette, under node):
 Production build into `public/`:
 
     npm run release
+
+Release files carry a hash in their names (`main.1A2B3C4D.js`), so a
+deploy never leaves a browser running an old copy. CI then runs
+`node scripts/stamp-index.mjs` to point `public/index.html` at them; to
+preview a release build locally, run it too (it edits `index.html`, so
+don't commit that change).
 
 The editor config in `.dir-locals.el` points CIDER at the shadow-cljs
 `:app` build (`cider-jack-in-cljs`).

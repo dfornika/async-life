@@ -630,22 +630,25 @@
       "gets the time and how many particles each colour has, and returns "
       "changes to the rules. Use one function for the whole matrix, or give "
       "each colour its own, which gets that colour's row and returns a new one."]
+     ;; The mode switch shows even while the script is off; picking a
+     ;; mode turns the script on in that mode.
      [:div.toolbar
       [:button {:class    (when on? "active")
                 :on-click #(state/set-script! (not on?))}
        (if on? "Script on" "Turn on script")]
+      [:span.segmented
+       [:button {:class    (when (and on? (= mode :whole)) "active")
+                 :title    "One function returns the whole matrix"
+                 :on-click #(state/set-script-mode! :whole)}
+        "Whole matrix"]
+       [:button {:class    (when (and on? (= mode :per-color)) "active")
+                 :title    "Each colour gets its own function"
+                 :on-click #(state/set-script-mode! :per-color)}
+        "Per colour"]]
       (when on?
-        [:<>
-         [:span.segmented
-          [:button {:class    (when (= mode :whole) "active")
-                    :on-click #(state/set-script-mode! :whole)}
-           "Whole matrix"]
-          [:button {:class    (when (= mode :per-color) "active")
-                    :on-click #(state/set-script-mode! :per-color)}
-           "Per colour"]]
-         [:button {:on-click script-rt/restart!
-                   :title    "Run it again from t = 0"}
-          "Restart"]])]
+        [:button {:on-click script-rt/restart!
+                  :title    "Run it again from t = 0"}
+         "Restart"])]
      (when on?
        [:<>
         (if (= mode :per-color)
@@ -664,36 +667,73 @@
                  :min 0.02 :max 2 :step 0.02
                  :fmt #(str (.toFixed % 2) " s")}]])]))
 
-(defn script-matrix
-  "The matrix the script has set, next to the rule map's own."
-  []
-  (let [{:keys [colors matrix]} (state/current-rules)
-        live (get-in @state/stats [:script :matrix])
-        k    (count colors)
+(defn- readonly-matrix
+  "A k×k grid of `live` values, outlined where they differ from `base`."
+  [colors live base]
+  (let [k      (count colors)
         swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
                                              :color      (nth colors i)}}])]
+    (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
+           [:div.corner]]
+          (concat
+           (map swatch (range k))
+           (mapcat
+            (fn [i]
+              (cons
+               (swatch i)
+               (for [j (range k)
+                     :let [v (get-in live [i j] 0)
+                           b (get-in base [i j] 0)]]
+                 [:div.cell.readonly
+                  {:style (merge (cell-style v) (change-style (- v b)))
+                   :title (str "Rules " (.toFixed b 2) ", script " (.toFixed v 2))}
+                  (.toFixed v 1)])))
+            (range k))))))
+
+;; Settings a script can change besides the matrix: label, where the rule
+;; map keeps it, where the script's output has it, decimals to show.
+(def ^:private script-settings
+  [["Force"              [:physics :force]                  [:physics :force]    1]
+   ["Friction half-life" [:physics :friction]               [:physics :friction] 3]
+   ["Reach"              [:physics :reach]                  [:physics :reach]    3]
+   ["Inner"              [:physics :inner]                  [:physics :inner]    2]
+   ["Transmutation rate" [:layers :transmutation :rate]        [:rate]           2]
+   ["Spontaneous"        [:layers :transmutation :spontaneous] [:spontaneous]    3]])
+
+(defn script-now
+  "Everything the running script is using right now: the matrix, the
+  physics and transmutation settings, and the transmutation table, each
+  next to the rule map's own value."
+  []
+  (let [{:keys [colors matrix] :as rs} (state/current-rules)
+        {live :matrix out :out} (:script @state/stats)
+        k     (count colors)
+        fmt   (fn [v d] (if (number? v) (.toFixed v d) "off"))]
     [:section
-     [:h2 "Matrix now"]
+     [:h2 "What the script is using now"]
      (if-not (and live (= k (count live)))
-       [:p.hint "While a script runs, the matrix it's using shows here."]
+       [:p.hint "While a script runs, the matrix and settings it's using show here."]
        [:<>
-        (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
-               [:div.corner]]
-              (concat
-               (map swatch (range k))
-               (mapcat
-                (fn [i]
-                  (cons
-                   (swatch i)
-                   (for [j (range k)
-                         :let [v    (get-in live [i j])
-                               base (get-in matrix [i j])]]
-                     [:div.cell.readonly
-                      {:style (merge (cell-style v) (change-style (- v base)))
-                       :title (str "Matrix " (.toFixed base 2) ", script " (.toFixed v 2))}
-                      (.toFixed v 1)])))
-                (range k))))
-        [:p.hint "A white outline means the script moved it away from the matrix."]])]))
+        [readonly-matrix colors live matrix]
+        [:p.hint "A white outline means the script moved it away from the matrix."]
+        (into [:table.settings-now
+               [:thead [:tr [:th] [:th "Rules"] [:th "Now"]]]]
+              [(into [:tbody]
+                     (for [[label rule-path out-path d] script-settings
+                           :let [base (get-in rs rule-path)
+                                 v    (get-in out out-path)
+                                 set? (some? v)]]
+                       [:tr {:class (when set? "changed")}
+                        [:td label]
+                        [:td (fmt base d)]
+                        [:td (if set? (fmt v d) "same")]]))])
+        (if-let [table (:table out)]
+          [:<>
+           [:h3 "Transmutation table now"]
+           [readonly-matrix colors table
+            (or (:table (rules/transmutation rs)) (vec (repeat k (vec (repeat k 0)))))]]
+          (when (empty? out)
+            [:p.hint "This script only changes the matrix."]))])]))
 
 (defn script-help []
   [:section
@@ -737,41 +777,50 @@ Helpers: sin cos tan abs sqrt exp log pow
 (defn script-tab []
   [:<>
    [script-editor]
-   [script-matrix]
+   [script-now]
    [script-help]])
 
 ;; ---------------------------------------------------------------------------
 ;; Rules (EDN) tab
 
-(defn edn-editor []
+(defn edn-editor
+  "The rule map as EDN. It follows the running rules as they change (the
+  sliders, the brush's colour count, loading a preset) until Edit freezes
+  it for editing; Apply or Cancel goes back to following them."
+  []
   (let [{:keys [editor] rs :rules} @state/app
-        dirty?   (:dirty? editor)
-        text     (if dirty? (:text editor) (rules/format-edn rs))
-        result   (if dirty? (rules/parse text) (rules/validate rs))
+        editing? (:dirty? editor)
+        text     (if editing? (:text editor) (rules/format-edn rs))
+        result   (if editing? (rules/parse text) (rules/validate rs))
         errors   (:errors result)
         warnings (:warnings result)]
     [:section.wide
      [:h2 "Rules as EDN"]
-     [:textarea.edn {:value       text
-                     :spell-check false
+     [:textarea.edn {:class         (when-not editing? "live")
+                     :value         text
+                     :read-only     (not editing?)
+                     :spell-check   false
                      :auto-complete "off"
-                     :rows        15
-                     :on-change   #(state/edit-text! (.. % -target -value))
-                     :on-key-down (fn [e]
-                                    (when (apply-shortcut? e)
-                                      (.preventDefault e)
-                                      (state/apply-text!)))}]
+                     :rows          15
+                     :on-change     #(when editing? (state/edit-text! (.. % -target -value)))
+                     :on-key-down   (fn [e]
+                                      (when (and editing? (apply-shortcut? e))
+                                        (.preventDefault e)
+                                        (state/apply-text!)))}]
      [:div.edn-actions
-      [:button.primary {:disabled (or (not dirty?) (seq errors))
-                        :on-click state/apply-text!}
-       "Apply"]
-      [:button {:disabled (not dirty?) :on-click state/revert-text!} "Revert"]
+      (if editing?
+        [:<>
+         [:button.primary {:disabled (seq errors) :on-click state/apply-text!} "Apply"]
+         [:button {:on-click state/revert-text!} "Cancel"]]
+        [:button.primary {:on-click #(state/edit-text! text)
+                          :title    "Stop following the running rules and edit this text"}
+         "Edit"])
       [:span.edn-status
        (cond
-         (not dirty?)  "Showing the rules that are running."
-         (seq errors)  (str (count errors) (if (= 1 (count errors)) " problem" " problems")
-                            " to fix before applying.")
-         :else         "Ready to apply (⌘/Ctrl+Enter).")]]
+         (not editing?) "Live: follows the rules as they change."
+         (seq errors)   (str (count errors) (if (= 1 (count errors)) " problem" " problems")
+                             " to fix before applying.")
+         :else          "Editing, paused. Apply (⌘/Ctrl+Enter) or Cancel.")]]
      (when (or (seq errors) (seq warnings))
        (into [:ul.problems]
              (concat (for [msg errors] [:li.error msg])
@@ -873,8 +922,8 @@ Helpers: sin cos tan abs sqrt exp log pow
 ;; beside the canvas (most laptop and desktop windows), so the controls are
 ;; visible without scrolling; on narrow windows they stack. It can be hidden
 ;; (button or H) so the canvas fills the window.
-(defn panel []
-  [:aside.panel
+(defn panel [width]
+  [:aside.panel (when width {:style {:flex-basis (str width "px")}})
    [:header
     [:div.panel-title
      [:h1 "async-life " [fps]]
@@ -902,8 +951,33 @@ Helpers: sin cos tan abs sqrt exp log pow
                        :on-click   state/toggle-panel!}
    "Controls"])
 
+(defn panel-resizer
+  "The strip on the panel's left edge: drag it to change the panel's width,
+  double-click it to go back to the default. The width is kept for next
+  time."
+  []
+  (let [!drag (r/atom false)
+        width (fn [e] (- js/window.innerWidth (.-clientX e)))]
+    (fn []
+      [:div.panel-resizer
+       {:class            (when @!drag "dragging")
+        :role             "separator"
+        :aria-orientation "vertical"
+        :title            "Drag to resize the panel, double-click to reset"
+        :on-pointer-down  (fn [e]
+                            (.preventDefault e)
+                            (.setPointerCapture (.-currentTarget e) (.-pointerId e))
+                            (reset! !drag true))
+        :on-pointer-move  (fn [e] (when @!drag (state/set-panel-width! (width e) false)))
+        :on-pointer-up    (fn [e]
+                            (when @!drag
+                              (reset! !drag false)
+                              (state/set-panel-width! (width e) true)))
+        :on-pointer-cancel #(reset! !drag false)
+        :on-double-click  #(state/set-panel-width! nil true)}])))
+
 (defn app []
-  (let [{open? :panel-open? tool :tool} @state/app]
+  (let [{open? :panel-open? tool :tool w :panel-width} @state/app]
     [:main.layout {:class (when-not open? "panel-hidden")}
      [:div.stage-wrap {:class (str "tool-" (name (or tool :pan)))}
       [stage]
@@ -911,4 +985,5 @@ Helpers: sin cos tan abs sqrt exp log pow
       [tools]
       [population-chart]
       (when-not open? [show-panel-button])]
-     (when open? [panel])]))
+     (when open? [panel-resizer])
+     (when open? [panel w])]))

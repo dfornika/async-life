@@ -10,6 +10,8 @@
 
 (def ^:private panel-key "async-life/panel-open")
 
+(def ^:private panel-width-key "async-life/panel-width")
+
 ;; ---------------------------------------------------------------------------
 ;; localStorage
 
@@ -47,6 +49,21 @@
 (defn write-panel-open! [open?]
   (try
     (.setItem js/localStorage panel-key (str (boolean open?)))
+    (catch :default _ nil)))
+
+(defn read-panel-width
+  "The panel width in pixels the user dragged it to, or nil for the default."
+  []
+  (try
+    (let [w (js/parseFloat (.getItem js/localStorage panel-width-key))]
+      (when (js/isFinite w) w))
+    (catch :default _ nil)))
+
+(defn write-panel-width! [w]
+  (try
+    (if w
+      (.setItem js/localStorage panel-width-key (str (js/Math.round w)))
+      (.removeItem js/localStorage panel-width-key))
     (catch :default _ nil)))
 
 ;; ---------------------------------------------------------------------------

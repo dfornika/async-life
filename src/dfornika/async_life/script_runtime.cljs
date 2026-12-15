@@ -180,3 +180,10 @@
   "Seconds since the script started, or nil when it isn't running."
   []
   (when (running?) (:t @!rt)))
+
+(defn output
+  "The settings (other than the matrix) that the script's last call
+  returned and that are in effect now: any of :physics, :table, :rate and
+  :spontaneous. Empty when it isn't running or changed none."
+  []
+  (if (running?) (or (:out @!rt) {}) {}))

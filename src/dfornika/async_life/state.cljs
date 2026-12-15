@@ -197,6 +197,22 @@
   (swap! app update :panel-open? not)
   (persist/write-panel-open! (:panel-open? @app)))
 
+(def min-panel-width 300)
+
+(defn clamp-panel-width
+  "A panel width that leaves the canvas at least 200px of a window
+  `window-width` wide, and isn't narrower than `min-panel-width`."
+  [w window-width]
+  (max min-panel-width (min w (- window-width 200))))
+
+(defn set-panel-width!
+  "Set the panel's width in pixels, or nil for the default. `save?` keeps
+  it for next time (at the end of a drag, not on every move)."
+  [w save?]
+  (let [w (when w (clamp-panel-width w js/window.innerWidth))]
+    (swap! app assoc :panel-width w)
+    (when save? (persist/write-panel-width! w))))
+
 (defn set-tab! [tab]
   (swap! app assoc :tab tab))
 
@@ -318,7 +334,8 @@
     (reset! started? true)
     (swap! app assoc
            :saved (persist/read-saved)
-           :panel-open? (persist/read-panel-open))
+           :panel-open? (persist/read-panel-open)
+           :panel-width (persist/read-panel-width))
     (load-from-url!)
     (.addEventListener js/window "hashchange" #(load-from-url!))
     ;; look the handler up each time so hot reload picks up edits

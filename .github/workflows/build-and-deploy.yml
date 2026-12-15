@@ -46,6 +46,9 @@ jobs:
       - name: Release build
         run: npx shadow-cljs release app
 
+      - name: Point the page at this build's files
+        run: node scripts/stamp-index.mjs
+
       - name: Upload site
         uses: actions/upload-pages-artifact@v4
         with:
