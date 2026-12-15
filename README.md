@@ -33,6 +33,10 @@ Live: https://dfornika.github.io/async-life/
 - **Zoom and pan** (`view.cljs`): scroll on the canvas to zoom toward the
   cursor (up to 20×), drag to pan (the world wraps, so there is no edge),
   and double-click or press "Reset view" to see the whole world again.
+- **Population chart** (`history.cljs`): a stacked chart over the canvas
+  of each colour's share of the particles over the last 100 seconds of
+  simulated time, sampled every quarter second, so booms and extinctions
+  show. C or the checkbox under Look toggles it.
 
 ## The rule map
 
