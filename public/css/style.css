@@ -27,7 +27,9 @@ html, body {
 
 /* The simulation lives on a square torus, so keep the canvas square. */
 .stage-wrap {
-  flex: 1 1 auto;
+  /* As big as the window height allows, leaving at least 300px for the panel. */
+  flex: 0 1 auto;
+  width: min(100vh, calc(100vw - 300px));
   min-width: 0;
   display: flex;
   align-items: center;
@@ -35,23 +37,31 @@ html, body {
 }
 
 .stage {
-  width: min(100%, 100vh);
+  width: 100%;
   aspect-ratio: 1 / 1;
   overflow: hidden;
 }
 
 .stage canvas { display: block; }
 
+/* The panel takes the rest of the width. Its two sections sit side by side
+   when there is room (about 540px), so everything fits without scrolling on
+   laptop-height windows; otherwise they stack and the panel scrolls. */
 .panel {
-  flex: 0 0 300px;
+  flex: 1 1 300px;
+  min-width: 300px;
   height: 100%;
   overflow-y: auto;
-  padding: 18px 18px 28px;
+  padding: 14px 18px 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  column-gap: 24px;
+  align-content: start;
   background: var(--panel);
   border-left: 1px solid var(--line);
 }
 
-.panel header { margin-bottom: 14px; }
+.panel header { margin-bottom: 10px; }
 
 h1 {
   margin: 0;
@@ -64,7 +74,7 @@ h1 {
 }
 
 h2 {
-  margin: 22px 0 8px;
+  margin: 14px 0 6px;
   font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
@@ -72,9 +82,19 @@ h2 {
   color: var(--muted);
 }
 
-.subtitle { margin: 4px 0 0; color: var(--muted); }
-.fps { margin: 6px 0 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.hint { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.panel section > h2:first-child { margin-top: 0; }
+
+.subtitle { margin: 2px 0 0; color: var(--muted); }
+.fps {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: normal;
+  letter-spacing: 0;
+  color: var(--muted);
+  -webkit-text-fill-color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 
 button {
   font: inherit;
@@ -89,7 +109,7 @@ button:hover { border-color: var(--accent); }
 button.primary, button.active { background: var(--accent); border-color: var(--accent); color: #0b0c14; }
 
 .toolbar, .presets { display: flex; flex-wrap: wrap; gap: 6px; }
-.presets { margin-bottom: 10px; }
+.presets { margin-bottom: 8px; }
 .presets button { padding: 4px 8px; font-size: 12px; }
 
 .matrix {
@@ -115,17 +135,17 @@ button.primary, button.active { background: var(--accent); border-color: var(--a
   border-color: transparent;
 }
 
-.control { display: block; margin: 10px 0; }
+.control { display: block; margin: 8px 0; }
 .control-label {
   display: flex;
   justify-content: space-between;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 .control .value { color: var(--muted); font-variant-numeric: tabular-nums; }
 .control input[type="range"] { width: 100%; accent-color: var(--accent); }
 
 @media (max-width: 760px) {
   .layout { flex-direction: column; }
-  .stage-wrap { flex: 0 0 auto; }
-  .panel { flex: 1 1 auto; height: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .stage-wrap { flex: 0 0 auto; width: 100%; }
+  .panel { flex: 1 1 auto; min-width: 0; height: auto; border-left: 0; border-top: 1px solid var(--line); }
 }

@@ -68,9 +68,8 @@
                    (.toFixed v 1)])))
              (range k))))
      [:p.hint
-      "Each row is how that colour feels about each column. "
-      "Green pulls, red pushes. Click to raise, right-click to lower, "
-      "shift-click to zero."]]))
+      "Row: how that colour reacts to each column. Green pulls, red pushes. "
+      "Click +, right-click −, shift-click 0."]]))
 
 (defn presets []
   (let [current (:preset @state/settings)]
@@ -88,26 +87,33 @@
      [:button {:on-click #(state/new-rules!)} "New rules"]
      [:button {:on-click state/respawn!} "Respawn"]]))
 
+(defn fps []
+  [:span.fps (:fps @state/stats) " fps"])
+
+;; The panel is two sections. When there's room beside the canvas (most
+;; laptop and desktop windows) they sit side by side, so every control is
+;; visible without scrolling; on narrow windows they stack.
 (defn panel []
   [:aside.panel
-   [:header
-    [:h1 "async-life"]
-    [:p.subtitle "Particle life: simple attraction rules, surprisingly lifelike motion."]
-    [:p.fps (:fps @state/stats) " fps"]]
-   [toolbar]
-   [:h2 "Rules"]
-   [presets]
-   [matrix-editor]
-   [:h2 "World"]
-   [slider {:label "Particles" :k :n :min 200 :max 3000 :step 100}]
-   [slider {:label "Colours" :k :k :min 2 :max 8 :step 1 :on-change state/set-colors!}]
-   [slider {:label "Reach" :k :r-max :min 0.04 :max 0.2 :step 0.005 :fmt (fmt-fixed 3)}]
-   [slider {:label "Force" :k :force-factor :min 1 :max 30 :step 0.5 :fmt (fmt-fixed 1)}]
-   [slider {:label "Friction half-life" :k :friction-half-life :min 0.005 :max 0.2 :step 0.005
-            :fmt (fmt-fixed 3)}]
-   [:h2 "Look"]
-   [slider {:label "Trails" :k :trail :min 0 :max 0.95 :step 0.05 :fmt (fmt-fixed 2)}]
-   [slider {:label "Glow size" :k :particle-size :min 4 :max 32 :step 1}]])
+   [:section
+    [:header
+     [:h1 "async-life " [fps]]
+     [:p.subtitle "Simple attraction rules, surprisingly lifelike motion."]]
+    [toolbar]
+    [:h2 "Rules"]
+    [presets]
+    [matrix-editor]]
+   [:section
+    [:h2 "World"]
+    [slider {:label "Particles" :k :n :min 200 :max 3000 :step 100}]
+    [slider {:label "Colours" :k :k :min 2 :max 8 :step 1 :on-change state/set-colors!}]
+    [slider {:label "Reach" :k :r-max :min 0.04 :max 0.2 :step 0.005 :fmt (fmt-fixed 3)}]
+    [slider {:label "Force" :k :force-factor :min 1 :max 30 :step 0.5 :fmt (fmt-fixed 1)}]
+    [slider {:label "Friction half-life" :k :friction-half-life :min 0.005 :max 0.2 :step 0.005
+             :fmt (fmt-fixed 3)}]
+    [:h2 "Look"]
+    [slider {:label "Trails" :k :trail :min 0 :max 0.95 :step 0.05 :fmt (fmt-fixed 2)}]
+    [slider {:label "Glow size" :k :particle-size :min 4 :max 32 :step 1}]]])
 
 (defn app []
   [:main.layout
