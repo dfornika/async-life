@@ -398,3 +398,25 @@ textarea.edn.live { opacity: 0.85; cursor: default; }
   .panel { flex-basis: auto !important; }
 }
 .edn-view { margin: 0 0 8px; }
+
+/* The matrix and physics, above the tabs on every tab. */
+.pinned { margin-top: 10px; }
+.pinned-toggle {
+  border: 0; background: transparent; padding: 2px 0;
+  color: var(--muted); font-size: 12px; cursor: pointer;
+}
+.pinned-toggle:hover { color: var(--text); }
+.pinned-toggle .chevron { display: inline-block; width: 1em; }
+.pinned-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  column-gap: 20px;
+  align-items: start;
+  margin-top: 6px;
+}
+.pinned-body .hint { margin-top: 4px; }
+.matrix.compact { gap: 2px; max-width: 260px; }
+.matrix.compact .cell { font-size: 9px; border-radius: 3px; }
+
+/* CodeMirror, while it follows the running rules. */
+.code-editor.live .cm-editor { opacity: 0.85; }

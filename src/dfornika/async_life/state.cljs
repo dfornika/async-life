@@ -18,6 +18,8 @@
            :speed     1.0
            ;; false hides the control panel so the canvas fills the window
            :panel-open? true
+           ;; the matrix and physics above the tabs, open or folded
+           :pinned-open? true
            ;; the population chart over the canvas (C toggles it)
            :chart?    true
            ;; what dragging on the canvas does: :pan the view, :grab
@@ -217,6 +219,10 @@
     (swap! app assoc :panel-width w)
     (when save? (persist/write-panel-width! w))))
 
+(defn toggle-pinned! []
+  (swap! app update :pinned-open? not)
+  (persist/write-pinned-open! (:pinned-open? @app)))
+
 (defn set-sound!
   "Turn sound on or off. Call from a click or key press, since browsers
   only start audio then."
@@ -374,7 +380,8 @@
            :saved (persist/read-saved)
            :panel-open? (persist/read-panel-open)
            :panel-width (persist/read-panel-width)
-           :sound (persist/read-sound))
+           :sound (persist/read-sound)
+           :pinned-open? (persist/read-pinned-open))
     (load-from-url!)
     (.addEventListener js/window "hashchange" #(load-from-url!))
     ;; look the handler up each time so hot reload picks up edits

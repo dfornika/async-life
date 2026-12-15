@@ -110,6 +110,7 @@
     (testing "on, off, and changing the colour count resizes the table"
       (let [on (rules/with-transmutation base true)]
         (is (= 3 (count (:table (rules/transmutation on)))))
+        (is (every? zero? (flatten (:table (rules/transmutation on)))) "starts clear")
         (is (nil? (rules/transmutation (rules/with-transmutation on false))))
         (is (= 5 (count (:table (rules/transmutation (rules/with-color-count on :random 5))))))
         (is (empty? (:errors (rules/validate (rules/with-color-count on :random 5)))))))
@@ -123,7 +124,7 @@
             parsed (rules/parse text)]
         (is (valid? parsed) text)
         (is (= r (:rules parsed)) text)
-        (is (str/includes? text ":table [[ 0.00  1.00  0.50  0.00]\n") text)))))
+        (is (str/includes? text ":table [[ 0.00  0.00  0.50  0.00]\n") text)))))
 
 (deftest parse-reports-bad-edn
   (is (some #(str/includes? % "Couldn't read") (:errors (rules/parse "{:colors ["))))
