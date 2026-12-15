@@ -14,6 +14,10 @@
          ;; SCI is big, so it lives in its own module, fetched only when a
          ;; script is turned on
          :module-loader true
+         ;; release files get their content's hash in their names, so a
+         ;; browser never runs an old copy after a deploy (see
+         ;; scripts/stamp-index.mjs, which points index.html at them)
+         :release    {:module-hash-names 8}
          :modules    {:main      {:init-fn dfornika.async-life/init}
                       :scripting {:entries    [dfornika.async-life.scripting]
                                   :depends-on #{:main}}}}

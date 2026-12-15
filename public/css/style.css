@@ -368,3 +368,32 @@ pre.help {
   .layout.panel-hidden .stage-wrap { flex: 1 1 auto; height: auto; }
   .panel { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto; border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* The EDN text while it follows the running rules. */
+textarea.edn.live { opacity: 0.85; cursor: default; }
+
+/* What a script is using now, next to the rule map's values. */
+.settings-now { width: 100%; border-collapse: collapse; font-size: 12px; margin: 10px 0 6px; }
+.settings-now th, .settings-now td { text-align: right; padding: 2px 6px; font-variant-numeric: tabular-nums; }
+.settings-now th:first-child, .settings-now td:first-child { text-align: left; }
+.settings-now th { color: var(--muted); font-weight: normal; }
+.settings-now tr:not(.changed) td { color: var(--muted); }
+.settings-now tr.changed td:last-child { color: var(--accent); font-weight: 600; }
+.panel h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; }
+
+/* Drag handle on the panel's left edge. */
+.panel-resizer {
+  flex: 0 0 6px;
+  margin-right: -6px;
+  position: relative;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+.panel-resizer:hover, .panel-resizer.dragging { background: var(--accent); opacity: 0.5; }
+.layout:has(.panel-resizer.dragging) { user-select: none; cursor: col-resize; }
+
+@media (max-width: 760px) {
+  .panel-resizer { display: none; }
+  .panel { flex-basis: auto !important; }
+}
