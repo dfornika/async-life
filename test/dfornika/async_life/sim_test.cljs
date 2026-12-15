@@ -232,6 +232,48 @@
     (is (every? #(<= -1.0 % 1.0) (array-seq (:genes world))))
     (is (every? #(< % 3) (array-seq (:types world))))))
 
+(deftest spontaneous-switching
+  (testing "switched particles take a different colour and that colour's matrix row"
+    (let [world  (-> (sim/make-world 600 4) (sim/set-matrix! (sim/matrix-preset :random 4)))
+          before (vec (array-seq (:types world)))
+          n      (sim/switch-spontaneously! world {:dt 1.0} 0.5)
+          after  (vec (array-seq (:types world)))
+          m      (:matrix world)]
+      (is (< 150 n 450) "about 1 - e^-0.5 of them switched")
+      (is (= n (count (filter true? (map not= before after)))))
+      (is (= 600 (reduce + (sim/type-counts world))))
+      (dotimes [i 600]
+        (when (not= (before i) (after i))
+          (let [t (after i)]
+            (is (< -1 t 4))
+            (is (= (vec (for [c (range 4)] (aget m (+ (* 4 t) c))))
+                   (genome world i))))))))
+  (testing "every other colour gets picked"
+    (let [world (-> (sim/make-world 2000 4) (sim/set-matrix! (sim/matrix-preset :random 4)))]
+      (dotimes [i 2000] (aset (:types world) i 0))
+      (sim/switch-spontaneously! world {:dt 1.0} 5.0)
+      (let [counts (vec (sim/type-counts world))]
+        (is (every? #(> % 400) (subvec counts 1)) (pr-str counts)))))
+  (testing "zero chance switches nothing"
+    (let [world  (sim/make-world 300 3)
+          before (vec (array-seq (:types world)))]
+      (is (zero? (sim/switch-spontaneously! world {:dt 1.0} 0.0)))
+      (is (= before (vec (array-seq (:types world)))))))
+  (testing "with a clear table, step! still brings back an extinct colour"
+    (let [params (assoc sim/default-params
+                        :transmutation {:rate 2.0 :contact 0.5 :spontaneous 0.5
+                                        :table [[0.0 0.0 0.0] [0.0 0.0 0.0] [0.0 0.0 0.0]]})
+          world  (-> (sim/make-world 400 3) (sim/set-matrix! (sim/matrix-preset :random 3)))]
+      (dotimes [i 400] (when (= 2 (aget (:types world) i)) (aset (:types world) i 0)))
+      (is (zero? (nth (sim/type-counts world) 2)))
+      (dotimes [_ 50] (sim/step! world params))
+      (is (pos? (nth (sim/type-counts world) 2)))
+      (is (= 400 (reduce + (sim/type-counts world)))))))
+
+(deftest default-physics
+  (is (= 5.0 (:force-factor sim/default-params)))
+  (is (= 0.025 (:friction-half-life sim/default-params))))
+
 (deftest palette-colours
   (is (= 0xff0000 (palette/hsl->int 0 1 0.5)))
   (is (= 0x00ff00 (palette/hsl->int 120 1 0.5)))

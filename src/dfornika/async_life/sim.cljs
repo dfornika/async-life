@@ -18,7 +18,8 @@
 
   With transmutation on, a particle touched by another type can turn into
   it (`transmute!`), taking the toucher's genome. A k×k table of rates says
-  which types convert which.
+  which types convert which. Particles can also switch type on their own
+  now and then (`switch-spontaneously!`), so extinct types can return.
 
   The state lives in typed arrays and is updated in place, so the hot loop
   stays allocation-free. This namespace has no rendering or npm deps, so
@@ -29,8 +30,8 @@
    :k                  6     ;; number of types (colours)
    :r-max              0.1   ;; interaction radius, as a fraction of the world
    :beta               0.3   ;; inner radius (fraction of r-max) where repulsion ends
-   :friction-half-life 0.04  ;; seconds for velocity to halve
-   :force-factor       10.0
+   :friction-half-life 0.025 ;; seconds for velocity to halve
+   :force-factor       5.0
    :dt                 0.02})
 
 ;; ---------------------------------------------------------------------------
@@ -487,6 +488,28 @@
             (recur (inc i) converted)))
         converted))))
 
+(defn switch-spontaneously!
+  "Each particle switches, with probability 1 - e^(-p·dt), to a random other
+  type, with that type's matrix row as its genome, as if it had just
+  appeared. Lets types that died out come back. Returns how many switched."
+  [world {:keys [dt]} p]
+  (let [{:keys [n k types genes matrix]} world
+        chance (- 1.0 (js/Math.exp (- (* p dt))))]
+    (if (or (<= chance 0.0) (< k 2))
+      0
+      (loop [i 0 switched 0]
+        (if (< i n)
+          (if (< (rand) chance)
+            (let [old (aget types i)
+                  ;; uniform over the other k-1 types
+                  t   (let [r (rand-int (dec k))] (if (>= r old) (inc r) r))]
+              (aset types i t)
+              (dotimes [c k]
+                (aset genes (+ (* k i) c) (aget matrix (+ (* k t) c))))
+              (recur (inc i) (inc switched)))
+            (recur (inc i) switched))
+          switched)))))
+
 (defn type-counts
   "How many particles of each type, as a vector."
   [world]
@@ -519,7 +542,10 @@
         (aset xs i (wrap-pos (+ (aget xs i) (* dt vx)) w))
         (aset ys i (wrap-pos (+ (aget ys i) (* dt vy)) h))))
     (when transmutation
-      (transmute! world params transmutation))
+      (transmute! world params transmutation)
+      (when-let [p (:spontaneous transmutation)]
+        (when (pos? p)
+          (switch-spontaneously! world params p))))
     (when evolution
       (evolve! world params evolution))
     world))

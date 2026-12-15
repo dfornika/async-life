@@ -85,7 +85,7 @@
       (let [{:keys [rules errors warnings]} (rules/validate (assoc base :layers {:transmutation {}}))]
         (is (empty? errors))
         (is (empty? warnings))
-        (is (= {:rate 2.0 :contact 0.5 :table [[0.0 1.0 0.0] [0.0 0.0 1.0] [1.0 0.0 0.0]]}
+        (is (= {:rate 2.0 :contact 0.5 :spontaneous 0.0 :table [[0.0 1.0 0.0] [0.0 0.0 1.0] [1.0 0.0 0.0]]}
                (rules/transmutation rules)))))
     (testing "the table has to fit the colours and stay in 0..1"
       (is (some #(str/includes? % "should be 3×3")
@@ -93,7 +93,11 @@
       (is (some #(str/includes? % "row 0 column 1")
                 (:errors (rules/validate (assoc base :layers {:transmutation {:table [[0 2 0] [0 0 1] [1 0 0]]}})))))
       (is (some #(str/includes? % ":rate should be")
-                (:errors (rules/validate (assoc base :layers {:transmutation {:rate -1}}))))))
+                (:errors (rules/validate (assoc base :layers {:transmutation {:rate -1}})))))
+      (is (some #(str/includes? % ":spontaneous should be")
+                (:errors (rules/validate (assoc base :layers {:transmutation {:spontaneous 2}})))))
+      (is (= 0.05 (:spontaneous (rules/transmutation
+                                 (:rules (rules/validate (assoc base :layers {:transmutation {:spontaneous 0.05}}))))))))
     (testing "patterns"
       (doseq [[p _] rules/table-patterns
               k [2 5 8]]
@@ -113,7 +117,8 @@
       (let [r      (-> (rules/generate :snakes 4)
                        (rules/with-evolution true)
                        (rules/with-transmutation true)
-                       (assoc-in [:layers :transmutation :table 0 2] 0.5))
+                       (assoc-in [:layers :transmutation :table 0 2] 0.5)
+                       (assoc-in [:layers :transmutation :spontaneous] 0.01))
             text   (rules/format-edn r)
             parsed (rules/parse text)]
         (is (valid? parsed) text)

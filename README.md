@@ -25,8 +25,14 @@ Live: https://dfornika.github.io/async-life/
   The Controls tab has rule generators, a clickable attraction-matrix
   editor and sliders. The Rules (EDN) tab has a live editor for the whole
   rule map, saved rule sets (kept in the browser), share links and
-  .edn files. The Evolution and Transmutation tabs turn on and tune those layers. The panel hides with its Hide button or the H key, and the
-  canvas then fills the window.
+  .edn files. The Evolution and Transmutation tabs turn on and tune those
+  layers. The panel hides with its Hide button or the H key, and the
+  canvas then fills the window. A Speed slider under the toolbar runs the
+  simulation from stopped to 4× (below 1× each step is shorter, above it
+  more steps run per frame).
+- **Zoom and pan** (`view.cljs`): scroll on the canvas to zoom toward the
+  cursor (up to 20×), drag to pan (the world wraps, so there is no edge),
+  and double-click or press "Reset view" to see the whole world again.
 
 ## The rule map
 
@@ -39,8 +45,8 @@ Live: https://dfornika.github.io/async-life/
            [ 0.20  0.00  0.00  1.00]]                 ; to 1 (pull)
  :physics {:reach 0.1      ; interaction radius, as a fraction of the world
            :inner 0.3      ; where universal repulsion ends, as a fraction of reach
-           :force 10
-           :friction 0.04  ; seconds for velocity to halve
+           :force 5
+           :friction 0.025 ; seconds for velocity to halve
            :dt 0.02}
  :world   {:particles 1500}
  :look    {:trail 0.6 :glow 12}
@@ -79,6 +85,7 @@ shared. Changing the matrix restarts evolution from it.
 ```clojure
 :layers {:transmutation {:rate 2.0       ; conversions per second per touch at a table value of 1
                          :contact 0.5    ; how close counts as touching, as a fraction of reach
+                         :spontaneous 0.0 ; chance per second that a particle switches colour on its own
                          :table [[0 1 0] ; row i, column j: how fast colour i turns into
                                  [0 0 1] ; colour j when touched by it, from 0 to 1
                                  [1 0 0]]}}
@@ -93,6 +100,12 @@ pattern, like rock, paper, scissors, which makes travelling waves and
 spirals; the tab also has reverse, random and clear patterns, a clickable
 table and a live bar of how many particles each colour has. Changing the
 number of colours resets the table to the cycle pattern.
+
+`:spontaneous` lets any particle switch, now and then, to a random other
+colour, whoever it touches. It takes that colour's matrix row as its
+genome. This keeps colours from dying out for good: one that loses
+everywhere still gets a trickle of new members. With the "clear" table,
+spontaneous switches are the only changes.
 
 Planned layers: `:drift` (the matrix wanders over time) and `:energy`
 (food, birth and death). Their keys are kept in the map, and the editor

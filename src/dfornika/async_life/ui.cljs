@@ -4,21 +4,86 @@
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
             [dfornika.async-life.sim :as sim]
-            [dfornika.async-life.state :as state]))
+            [dfornika.async-life.state :as state]
+            [dfornika.async-life.view :as view]))
 
 (defn- fmt-fixed [digits]
   (fn [v] (.toFixed (js/Number v) digits)))
+
+(defn- attach-view-controls!
+  "Scroll to zoom toward the cursor, drag to pan, double-click to reset.
+  Native listeners, because React's wheel listener is passive and can't
+  stop the browser from zooming the page on a trackpad pinch. Returns a
+  function that removes them."
+  [^js el]
+  (let [!drag  (atom nil)
+        local  (fn [^js e]
+                 (let [^js r (.getBoundingClientRect el)]
+                   [(- (.-clientX e) (.-left r)) (- (.-clientY e) (.-top r))
+                    (.-width r) (.-height r)]))
+        wheel  (fn [^js e]
+                 (.preventDefault e)
+                 (let [[px py w h] (local e)
+                       ;; deltaMode 1 is lines (some mice in Firefox)
+                       dy (* (.-deltaY e) (if (= 1 (.-deltaMode e)) 16 1))]
+                   (swap! state/!view view/zoom-at w h px py (view/wheel-factor dy))))
+        down   (fn [^js e]
+                 (when (zero? (.-button e))
+                   (.setPointerCapture el (.-pointerId e))
+                   (reset! !drag [(.-clientX e) (.-clientY e)])
+                   (.add (.-classList el) "dragging")))
+        move   (fn [^js e]
+                 (when-let [[x0 y0] @!drag]
+                   (let [x (.-clientX e)
+                         y (.-clientY e)
+                         ^js r (.getBoundingClientRect el)]
+                     (reset! !drag [x y])
+                     (swap! state/!view view/pan-by (.-width r) (.-height r)
+                            (- x x0) (- y y0)))))
+        up     (fn [^js e]
+                 (when @!drag
+                   (reset! !drag nil)
+                   (.remove (.-classList el) "dragging")
+                   (when (.hasPointerCapture el (.-pointerId e))
+                     (.releasePointerCapture el (.-pointerId e)))))
+        dbl    (fn [_] (state/reset-view!))
+        events [["wheel" wheel #js {:passive false}]
+                ["pointerdown" down nil]
+                ["pointermove" move nil]
+                ["pointerup" up nil]
+                ["pointercancel" up nil]
+                ["dblclick" dbl nil]]]
+    (doseq [[ev f opts] events]
+      (.addEventListener el ev f opts))
+    (fn []
+      (doseq [[ev f] events]
+        (.removeEventListener el ev f)))))
 
 (defn stage
   "Host element for the Pixi canvas."
   []
   ;; Created once so React doesn't detach/reattach on every render.
   ;; Returns nil on purpose: in React 19 a returned function is a cleanup.
-  (let [ref-fn (fn [el]
-                 (if el (render/attach! el) (render/detach!))
-                 nil)]
+  (let [!detach (atom nil)
+        ref-fn  (fn [el]
+                  (when-let [f @!detach] (f))
+                  (reset! !detach nil)
+                  (if el
+                    (do (render/attach! el)
+                        (reset! !detach (attach-view-controls! el)))
+                    (render/detach!))
+                  nil)]
     (fn []
-      [:div.stage {:ref ref-fn}])))
+      [:div.stage {:ref ref-fn :title "Scroll to zoom, drag to pan, double-click to reset"}])))
+
+(defn view-badge
+  "Shown over the canvas while zoomed or panned."
+  []
+  (let [v @state/!view]
+    (when-not (view/default-view? v)
+      [:button.reset-view {:on-click state/reset-view!
+                           :title    "Back to the whole world (or double-click)"}
+       (str "Reset view · " (.toFixed (:zoom v) 1) "×")])))
 
 ;; ---------------------------------------------------------------------------
 ;; Controls tab
@@ -113,7 +178,8 @@
     [:h2 "Look"]
     [slider {:label "Trails" :path [:look :trail] :min 0 :max 0.95 :step 0.05
              :fmt (fmt-fixed 2)}]
-    [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]]])
+    [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]
+    [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to reset."]]])
 
 ;; ---------------------------------------------------------------------------
 ;; Evolution tab
@@ -235,6 +301,13 @@
         [slider {:label "Touching within" :path [:layers :transmutation :contact]
                  :min 0.1 :max 1 :step 0.05
                  :fmt #(str (js/Math.round (* 100 %)) "% of reach")}]
+        [slider {:label "Spontaneous" :path [:layers :transmutation :spontaneous]
+                 :min 0 :max 0.1 :step 0.001
+                 :fmt #(if (zero? %) "off" (str (.toFixed % 3) " per second"))}]
+        [:p.hint
+         "Spontaneous switches let any particle change colour on its own, "
+         "now and then, so a colour that died out can come back. Clear the "
+         "table below to keep only these."]
         [:h2 "Colours now"]
         [population]])]))
 
@@ -387,12 +460,25 @@
 ;; Layout
 
 (defn toolbar []
-  (let [{:keys [running?]} @state/app]
-    [:div.toolbar
-     [:button.primary {:on-click state/toggle-running!}
-      (if running? "Pause" "Play")]
-     [:button {:on-click #(state/new-rules!)} "New rules"]
-     [:button {:on-click state/respawn!} "Respawn"]]))
+  (let [{:keys [running? speed]} @state/app]
+    [:<>
+     [:div.toolbar
+      [:button.primary {:on-click state/toggle-running!}
+       (if running? "Pause" "Play")]
+      [:button {:on-click #(state/new-rules!)} "New rules"]
+      [:button {:on-click state/respawn!} "Respawn"]]
+     [:div.speed
+      [slider {:label     "Speed"
+               :value     (or speed 1.0)
+               :min       0
+               :max       state/max-speed
+               :step      0.05
+               :fmt       #(if (zero? %) "stopped" (str (.toFixed % 2) "×"))
+               :on-change state/set-speed!}]
+      [:button.link {:on-click #(state/set-speed! 1.0)
+                     :disabled (== 1.0 (or speed 1.0))
+                     :title    "Back to normal speed"}
+       "1×"]]]))
 
 (defn tabs []
   (let [tab (:tab @state/app)]
@@ -443,5 +529,6 @@
     [:main.layout {:class (when-not open? "panel-hidden")}
      [:div.stage-wrap
       [stage]
+      [view-badge]
       (when-not open? [show-panel-button])]
      (when open? [panel])]))
