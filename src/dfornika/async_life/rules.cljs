@@ -188,6 +188,18 @@
     (update-in rules [:layers :script] #(merge script/defaults %))
     (update rules :layers dissoc :script)))
 
+(defn with-script-mode
+  "Switch the script between :whole (one function for the matrix) and
+  :per-color (one per colour). Both keep their code, so switching back
+  loses nothing."
+  [rules mode]
+  (let [k (count (:colors rules))]
+    (update-in rules [:layers :script]
+               (fn [sc]
+                 (cond-> (assoc (merge script/defaults sc) :mode mode)
+                   (and (= mode :per-color) (nil? (:per-color sc)))
+                   (assoc :per-color (script/default-cast k)))))))
+
 (defn with-evolution
   "Turn the evolution layer on (with default settings) or off."
   [rules on?]
@@ -202,7 +214,10 @@
                  :colors (palette/colors k)
                  :matrix (generate-matrix generator k))
     (get-in rules [:layers :transmutation])
-    (assoc-in [:layers :transmutation :table] (transmutation-table :cycle k))))
+    (assoc-in [:layers :transmutation :table] (transmutation-table :cycle k))
+
+    (get-in rules [:layers :script :per-color])
+    (update-in [:layers :script :per-color] script/fit-per-color k)))
 
 ;; ---------------------------------------------------------------------------
 ;; Validation
@@ -291,7 +306,7 @@
            (str ":layers :transmutation :table row " i " column " j
                 " should be a number from 0 to 1, not " (pr-str v))))))))
 
-(defn- check-script [sc]
+(defn- check-script [sc k]
   (cond
     (nil? sc) []
     (not (map? sc)) [":layers :script should be a map, like {:every 0.1 :code \"(fn ...)\"}"]
@@ -301,17 +316,31 @@
        [(str ":layers :script :every should be a number from "
              (first script/every-limits) " to " (second script/every-limits)
              (when (some? (:every sc)) (str ", not " (pr-str (:every sc)))))])
+     (when-not (contains? script/modes (:mode sc))
+       [(str ":layers :script :mode should be :whole or :per-color, not " (pr-str (:mode sc)))])
      (cond
        (not (string? (:code sc)))
        [":layers :script :code should be a string holding a function"]
        (> (count (:code sc)) script/max-code-length)
-       [(str ":layers :script :code is longer than " script/max-code-length " characters")]))))
+       [(str ":layers :script :code is longer than " script/max-code-length " characters")])
+     (let [pc (:per-color sc)]
+       (cond
+         (nil? pc) []
+         (not (vector? pc))
+         [":layers :script :per-color should be a vector with one code string (or nil) per colour"]
+         (not= k (count pc))
+         [(str ":layers :script :per-color should have " k " entries, one per colour")]
+         :else
+         (for [[i c] (map-indexed vector pc)
+               :when (not (or (nil? c)
+                              (and (string? c) (<= (count c) script/max-code-length))))]
+           (str ":layers :script :per-color entry " i " should be a code string or nil")))))))
 
 (defn- check-layers [{:keys [layers colors]}]
   (if (map? layers)
     (concat (check-evolution (:evolution layers))
             (check-transmutation (:transmutation layers) (count colors))
-            (check-script (:script layers)))
+            (check-script (:script layers) (count colors)))
     [":layers should be a map"]))
 
 (defn- fill-layers
@@ -323,7 +352,14 @@
     (update-in [:layers :evolution] #(merge evolution-defaults %))
 
     (map? (get-in rules [:layers :script]))
-    (update-in [:layers :script] #(merge script/defaults %))
+    (update-in [:layers :script]
+               (fn [sc]
+                 (cond-> (merge script/defaults sc)
+                   ;; per-colour mode with no functions yet: a cast of
+                   ;; personalities
+                   (and (= :per-color (:mode sc)) (nil? (:per-color sc))
+                        (vector? (:colors rules)))
+                   (assoc :per-color (script/default-cast (count (:colors rules)))))))
 
     (and (map? (get-in rules [:layers :transmutation]))
          (vector? (:colors rules)))
@@ -423,9 +459,16 @@
                                "]}")
 
                           (and (= k :script) (map? v) (string? (:code v)))
-                          (str (let [head (fmt-map (dissoc v :code) [:every])]
-                                 (subs head 0 (dec (count head))))
-                               "\n           :code " (literal-string (:code v)) "}")
+                          (let [pc   (:per-color v)
+                                head (fmt-map (dissoc v :code :per-color) [:mode :every])]
+                            (str (subs head 0 (dec (count head)))
+                                 "\n           :code " (literal-string (:code v))
+                                 (when (vector? pc)
+                                   (str "\n           :per-color ["
+                                        (str/join "\n                       "
+                                                  (map #(if (string? %) (literal-string %) "nil") pc))
+                                        "]"))
+                                 "}"))
 
                           :else (pr-str v)))))
        "}"))

@@ -6,6 +6,7 @@
             [dfornika.async-life.script :as script]
             [dfornika.async-life.script-runtime :as script-rt]
             [dfornika.async-life.sim :as sim]
+            [clojure.string :as str]
             [dfornika.async-life.brush :as brush]
             [dfornika.async-life.history :as history]
             [dfornika.async-life.state :as state]
@@ -532,6 +533,8 @@
 (defn- apply-shortcut? [^js e]
   (and (= "Enter" (.-key e)) (or (.-metaKey e) (.-ctrlKey e))))
 
+(defn- color-name [i] (str "Colour " (inc i)))
+
 (defn- script-status-line []
   (let [{:keys [status message]} @script-rt/!status
         t (get-in @state/stats [:script :t])]
@@ -542,65 +545,124 @@
        :error   message
        "Off.")]))
 
-(defn script-editor
-  "The code of the script, with its own draft so typing doesn't restart it."
-  []
+(defn- code-box
+  "A code textarea with its own draft, so typing doesn't restart the
+  script. `on-run` gets the edited code."
+  [_code _on-run]
+  ;; give it a key that changes with the code, so a new example or colour
+  ;; starts without a draft
   (let [!draft (r/atom nil)]
-    (fn []
-      (let [rs     (state/current-rules)
-            layer  (rules/script-layer rs)
-            on?    (some? layer)
-            code   (:code layer)
-            text   (or @!draft code "")
+    (fn [code on-run]
+      (let [text   (or @!draft code "")
             dirty? (and (some? @!draft) (not= @!draft code))
-            apply! (fn []
-                     (when dirty?
-                       (state/set-script-code! @!draft))
-                     (reset! !draft nil))
-            {:keys [warnings]} @script-rt/!status]
-        [:section.wide
-         [:h2 "Rules as ClojureScript"]
-         [:p.hint
-          "A function, run every so often (not for every particle), that "
-          "gets the time and how many particles each colour has, and returns "
-          "changes to the rules: a new matrix, transmutation settings or "
-          "physics. Try an example, then make it your own."]
+            run!   (fn []
+                     (when dirty? (on-run @!draft))
+                     (reset! !draft nil))]
+        [:<>
+         [:textarea.edn.code {:value         text
+                              :spell-check   false
+                              :auto-complete "off"
+                              :rows          13
+                              :placeholder   "(fn [{:keys [row]}] row)"
+                              :on-change     #(reset! !draft (.. % -target -value))
+                              :on-key-down   (fn [e]
+                                               (when (apply-shortcut? e)
+                                                 (.preventDefault e)
+                                                 (run!)))}]
+         [:div.edn-actions
+          [:button.primary {:disabled (not dirty?) :on-click run!} "Run"]
+          [:button {:disabled (not dirty?) :on-click #(reset! !draft nil)} "Revert"]
+          (if dirty?
+            [:span.edn-status "Edited: run it with ⌘/Ctrl+Enter."]
+            [script-status-line])]]))))
+
+(defn- per-color-editor
+  "Pick a colour, give it a personality or write its function."
+  []
+  (let [!selected (r/atom 0)]
+    (fn []
+      (let [{:keys [colors] :as rs} (state/current-rules)
+            per-color (:per-color (rules/script-layer rs))
+            k         (count colors)
+            sel       (min @!selected (dec k))
+            code      (get per-color sel)
+            label-of  (fn [c] (if-let [id (script/personality-of c)]
+                                (some (fn [[i l]] (when (= i id) l)) script/personalities)
+                                (if c "Custom" "Matrix")))]
+        [:<>
+         (into [:div.color-picks]
+               (map-indexed
+                (fn [i c]
+                  [:button.color-pick {:class    (when (= i sel) "active")
+                                       :on-click #(reset! !selected i)
+                                       :title    (str (color-name i) ": " (label-of (get per-color i)))}
+                   [:span.dot {:style {:background c :color c}}]
+                   (label-of (get per-color i))])
+                colors))
+         [:div.presets
+          [:button {:class    (when (nil? code) "active")
+                    :title    "No function: this colour follows its matrix row"
+                    :on-click #(state/set-color-code! sel nil)}
+           "Matrix"]
+          (for [[id label] script/personalities]
+            ^{:key id}
+            [:button {:class    (when (= code (script/personality-code id)) "active")
+                      :on-click #(state/set-color-code! sel (script/personality-code id))}
+             label])]
+         ^{:key (str sel ":" (hash code))}
+         [code-box code #(state/set-color-code! sel (when-not (str/blank? %) %))]
          [:div.toolbar
-          [:button {:class    (when on? "active")
-                    :on-click #(do (reset! !draft nil) (state/set-script! (not on?)))}
-           (if on? "Script on" "Turn on script")]
-          (when on?
-            [:button {:on-click script-rt/restart!
-                      :title    "Run it again from t = 0"}
-             "Restart"])]
-         (when on?
-           [:<>
-            (into [:div.presets]
-                  (for [[id label] script/presets]
-                    [:button {:class    (when (= code (script/preset-code id)) "active")
-                              :on-click #(do (reset! !draft nil)
-                                             (state/set-script-code! (script/preset-code id)))}
-                     label]))
-            [:textarea.edn.code {:value         text
-                                 :spell-check   false
-                                 :auto-complete "off"
-                                 :rows          14
-                                 :on-change     #(reset! !draft (.. % -target -value))
-                                 :on-key-down   (fn [e]
-                                                  (when (apply-shortcut? e)
-                                                    (.preventDefault e)
-                                                    (apply!)))}]
-            [:div.edn-actions
-             [:button.primary {:disabled (not dirty?) :on-click apply!} "Run"]
-             [:button {:disabled (not dirty?) :on-click #(reset! !draft nil)} "Revert"]
-             (if dirty?
-               [:span.edn-status "Edited: run it with ⌘/Ctrl+Enter."]
-               [script-status-line])]
-            (when (seq warnings)
-              (into [:ul.problems] (for [msg warnings] [:li.warning msg])))
-            [slider {:label "Runs every" :path [:layers :script :every]
-                     :min 0.02 :max 2 :step 0.02
-                     :fmt #(str (.toFixed % 2) " s")}]])]))))
+          [:button {:on-click state/cast-personalities!
+                    :title    "Give each colour a different example"}
+           "Mix personalities"]]]))))
+
+(defn script-editor []
+  (let [rs    (state/current-rules)
+        layer (rules/script-layer rs)
+        on?   (some? layer)
+        mode  (or (:mode layer) :whole)
+        code  (:code layer)
+        {:keys [warnings]} @script-rt/!status]
+    [:section.wide
+     [:h2 "Rules as ClojureScript"]
+     [:p.hint
+      "A function, run every so often (not for every particle), that "
+      "gets the time and how many particles each colour has, and returns "
+      "changes to the rules. Use one function for the whole matrix, or give "
+      "each colour its own, which gets that colour's row and returns a new one."]
+     [:div.toolbar
+      [:button {:class    (when on? "active")
+                :on-click #(state/set-script! (not on?))}
+       (if on? "Script on" "Turn on script")]
+      (when on?
+        [:<>
+         [:span.segmented
+          [:button {:class    (when (= mode :whole) "active")
+                    :on-click #(state/set-script-mode! :whole)}
+           "Whole matrix"]
+          [:button {:class    (when (= mode :per-color) "active")
+                    :on-click #(state/set-script-mode! :per-color)}
+           "Per colour"]]
+         [:button {:on-click script-rt/restart!
+                   :title    "Run it again from t = 0"}
+          "Restart"]])]
+     (when on?
+       [:<>
+        (if (= mode :per-color)
+          [per-color-editor]
+          [:<>
+           (into [:div.presets]
+                 (for [[id label] script/presets]
+                   [:button {:class    (when (= code (script/preset-code id)) "active")
+                             :on-click #(state/set-script-code! (script/preset-code id))}
+                    label]))
+           ^{:key (hash code)}
+           [code-box code state/set-script-code!]])
+        (when (seq warnings)
+          (into [:ul.problems] (for [msg warnings] [:li.warning msg])))
+        [slider {:label "Runs every" :path [:layers :script :every]
+                 :min 0.02 :max 2 :step 0.02
+                 :fmt #(str (.toFixed % 2) " s")}]])]))
 
 (defn script-matrix
   "The matrix the script has set, next to the rule map's own."
@@ -656,6 +718,15 @@ Returns a map, every key optional:
   :rate :spontaneous
   :physics     {:force :friction :reach :inner}
   :state       anything, handed back next call
+
+Per colour, each function also gets:
+  :me      its colour's index
+  :row     its row of the matrix
+  :count :share   its own
+  :evolved its colour's average genome
+           (with evolution on, else nil)
+and returns a row of k numbers, nil for
+the matrix row, or {:row r :state s}.
 
 Helpers: sin cos tan abs sqrt exp log pow
   floor ceil round pi tau

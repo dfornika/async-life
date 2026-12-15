@@ -311,6 +311,14 @@ textarea.edn {
 }
 textarea.edn:focus { outline: none; border-color: var(--accent); }
 
+.segmented { display: inline-flex; }
+.segmented button { border-radius: 0; }
+.segmented button:first-child { border-radius: 6px 0 0 6px; }
+.segmented button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+.color-picks { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.color-pick { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; font-size: 12px; }
+.color-pick .dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 5px currentColor; }
+
 textarea.code { font-size: 12.5px; line-height: 1.45; tab-size: 2; }
 .edn-status.error { color: #ff7a93; }
 details summary { cursor: pointer; color: var(--muted); font-size: 12px; }

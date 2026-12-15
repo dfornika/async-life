@@ -6,6 +6,7 @@
   (:require [reagent.core :as r]
             [dfornika.async-life.persist :as persist]
             [dfornika.async-life.rules :as rules]
+            [dfornika.async-life.script :as script]
             [dfornika.async-life.sim :as sim]
             [dfornika.async-life.view :as view]))
 
@@ -118,6 +119,24 @@
 
 (defn set-script-code! [code]
   (swap! app assoc-in [:rules :layers :script :code] code))
+
+(defn set-script-mode!
+  "Switch between one function for the whole matrix (:whole) and one per
+  colour (:per-color)."
+  [mode]
+  (swap! app update :rules rules/with-script-mode mode))
+
+(defn set-color-code!
+  "Set colour i's function in per-colour mode (nil: use its matrix row)."
+  [i code]
+  (swap! app assoc-in [:rules :layers :script :per-color i] code))
+
+(defn cast-personalities!
+  "Give every colour a different example personality."
+  []
+  (swap! app (fn [s]
+               (assoc-in s [:rules :layers :script :per-color]
+                         (script/default-cast (rules/color-count (:rules s)))))))
 
 (defn set-transmutation!
   "Turn the transmutation layer on (default settings, cycle table) or off."
