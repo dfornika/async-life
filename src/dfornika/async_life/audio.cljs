@@ -1,14 +1,16 @@
 (ns dfornika.async-life.audio
   "Plays the world through Web Audio, as `dfornika.async-life.sound`
-  describes. Silent and costs nothing until sound is turned on. Browsers
-  only start audio after a click or key press, so `start!` is called from
-  one; when sound was left on from last time, the first click or key on
-  the page starts it.
+  describes: soft notes on a slow pulse whenever particles change colour.
+  Silent and costs nothing until sound is turned on. Browsers only start
+  audio after a click or key press, so `start!` is called from one; when
+  sound was left on from last time, the first click or key on the page
+  starts it.
 
-  The graph: one oscillator per colour (gain, then stereo pan) into a soft
-  low-pass, a two-oscillator drone through its own low-pass, and short
-  chimes, all into a master gain and a compressor. `update!` sets their
-  levels a few times a second; Web Audio glides between the values."
+  `update!`, called a few times a second, collects the colour changes and
+  schedules the pulse's next steps a little ahead on the audio clock, so
+  the timing stays steady whatever the frame rate. Each note is a short
+  oscillator (plus an overtone for some colours) with its own envelope
+  and stereo pan, into a master gain and a compressor."
   (:require [reagent.core :as r]
             [dfornika.async-life.sound :as sound]
             [dfornika.async-life.sim :as sim]))
@@ -17,8 +19,10 @@
 ;; :unsupported.
 (defonce !status (r/atom :off))
 
-;; {:ctx :master :bus :tones [{:osc :gain :pan}] :drone {:filter :gain}
-;;  :counts last counts :chimed {colour time} :level volume 0..1}
+;; {:ctx :master :pending per-colour changes waiting to be played (see
+;;  `sound/add-changes`) :next-step audio time of the pulse's next step
+;;  :last-call audio time of the last `update!` :flush? drop the changes
+;;  made while sound was off :level volume 0..1}
 (defonce ^:private !a (atom nil))
 
 (def ^:private master-scale
@@ -36,75 +40,17 @@
   [^js param v ^js ctx]
   (.setTargetAtTime param v (now ctx) glide))
 
-(defn- make-tone [^js ctx ^js bus i]
-  (let [osc  (.createOscillator ctx)
-        gain (.createGain ctx)
-        pan  (when (.-createStereoPanner ctx) (.createStereoPanner ctx))]
-    (set! (.-type osc) "triangle")
-    (set! (.. osc -frequency -value) (sound/freq i))
-    (set! (.. gain -gain -value) 0)
-    (.connect osc gain)
-    (if pan
-      (do (.connect gain pan) (.connect pan bus))
-      (.connect gain bus))
-    (.start osc)
-    {:osc osc :gain gain :pan pan}))
-
-(defn- stop-tone! [{:keys [^js osc ^js gain ^js pan]}]
-  (try (.stop osc) (catch :default _ nil))
-  (.disconnect osc)
-  (.disconnect gain)
-  (when pan (.disconnect pan)))
-
-(defn- set-tones!
-  "Make sure there's one tone per colour, `k` of them."
-  [k]
-  (let [{:keys [ctx bus tones]} @!a]
-    (when (not= k (count tones))
-      (run! stop-tone! tones)
-      (swap! !a assoc
-             :tones (mapv #(make-tone ctx bus %) (range k))
-             :counts nil
-             :chimed {}))))
-
-(defn- make-drone [^js ctx ^js master]
-  (let [filter (.createBiquadFilter ctx)
-        gain   (.createGain ctx)]
-    (set! (.-type filter) "lowpass")
-    (set! (.. filter -frequency -value) 180)
-    (set! (.. filter -Q -value) 3)
-    (set! (.. gain -gain -value) 0)
-    (doseq [f [55.0 55.3 82.5]]
-      (let [osc (.createOscillator ctx)]
-        (set! (.-type osc) "sawtooth")
-        (set! (.. osc -frequency -value) f)
-        (.connect osc filter)
-        (.start osc)))
-    (.connect filter gain)
-    (.connect gain master)
-    {:filter filter :gain gain}))
-
 (defn- build! []
   (let [Ctx (or (.-AudioContext js/window) (.-webkitAudioContext js/window))]
     (if-not Ctx
       (do (reset! !status :unsupported) nil)
       (let [^js ctx (Ctx.)
             comp    (.createDynamicsCompressor ctx)
-            master  (.createGain ctx)
-            bus     (.createBiquadFilter ctx)
-            bus-out (.createGain ctx)]
+            master  (.createGain ctx)]
         (set! (.. master -gain -value) 0)
         (.connect master comp)
         (.connect comp (.-destination ctx))
-        ;; the colour tones share one soft low-pass, which takes the edge
-        ;; off the triangle waves
-        (set! (.-type bus) "lowpass")
-        (set! (.. bus -frequency -value) 1400)
-        (set! (.. bus-out -gain -value) 1)
-        (.connect bus bus-out)
-        (.connect bus-out master)
-        (reset! !a {:ctx ctx :master master :bus bus :tones []
-                    :drone (make-drone ctx master) :chimed {} :level 0})
+        (reset! !a {:ctx ctx :master master :pending [] :next-step nil :level 0})
         ctx))))
 
 (defn- running-ctx? []
@@ -135,6 +81,7 @@
         (-> (.resume ctx)
             (.then #(refresh-status! true))
             (.catch #(refresh-status! true)))
+        (swap! !a assoc :flush? true)
         (set-volume! volume)
         (refresh-status! true)))))
 
@@ -148,70 +95,63 @@
   (when-not (= :unsupported @!status)
     (reset! !status :off)))
 
-(defn- chime! [i loudness]
+(defn- note!
+  "Ring one note at audio time `t`."
+  [t {:keys [color octave x loudness]}]
   (let [{:keys [^js ctx master]} @!a
-        t    (now ctx)
-        osc  (.createOscillator ctx)
-        gain (.createGain ctx)]
-    (set! (.-type osc) "sine")
-    (set! (.. osc -frequency -value) (* 2 (sound/freq i)))
-    (set! (.. gain -gain -value) 0)
-    (.setValueAtTime (.-gain gain) 0 t)
-    (.linearRampToValueAtTime (.-gain gain) (* 0.12 loudness) (+ t 0.01))
-    (.exponentialRampToValueAtTime (.-gain gain) 0.0001 (+ t 0.9))
-    (.connect osc gain)
-    (.connect gain master)
-    (.start osc t)
-    (.stop osc (+ t 1.0))
-    (set! (.-onended osc) #(.disconnect gain))))
+        {:keys [wave decay bell]} (sound/voice color)
+        f      (* (sound/freq color) (if (pos? octave) 2 1))
+        env    (.createGain ctx)
+        pan    (when (.-createStereoPanner ctx) (.createStereoPanner ctx))
+        out    (or pan env)
+        peak   (* 0.22 loudness)
+        oscs   (cond-> [[wave f 1.0]]
+                 (pos? bell) (conj ["sine" (* f 2.76) bell]))]
+    (.setValueAtTime (.-gain env) 0 t)
+    (.linearRampToValueAtTime (.-gain env) peak (+ t 0.008))
+    (.exponentialRampToValueAtTime (.-gain env) 0.0001 (+ t decay))
+    (when pan
+      (set! (.. pan -pan -value) (sound/pan x))
+      (.connect env pan))
+    (.connect out master)
+    (doseq [[w freq level] oscs]
+      (let [osc  (.createOscillator ctx)
+            gain (.createGain ctx)]
+        (set! (.-type osc) w)
+        (set! (.. osc -frequency -value) freq)
+        (set! (.. gain -gain -value) level)
+        (.connect osc gain)
+        (.connect gain env)
+        (.start osc t)
+        (.stop osc (+ t decay 0.05))
+        (set! (.-onended osc) #(.disconnect gain))))
+    (js/setTimeout #(do (.disconnect env) (when pan (.disconnect pan)))
+                   (* 1000 (+ (- t (now ctx)) decay 0.2)))))
 
-(defn- world-summary
-  "Counts per type, mean speed, and where each type sits across the world
-  (0..1, a circular mean, since the world wraps)."
-  [world]
-  (let [{:keys [n k types xs vxs vys]} world
-        w      (sim/width world)
-        counts (js/Int32Array. k)
-        cx     (js/Float64Array. k)
-        sx     (js/Float64Array. k)
-        tau    (* 2 js/Math.PI)]
-    (loop [i 0 speed 0.0]
-      (if (< i n)
-        (let [t (aget types i)
-              a (* tau (/ (aget xs i) w))]
-          (aset counts t (inc (aget counts t)))
-          (aset cx t (+ (aget cx t) (js/Math.cos a)))
-          (aset sx t (+ (aget sx t) (js/Math.sin a)))
-          (recur (inc i) (+ speed (js/Math.hypot (aget vxs i) (aget vys i)))))
-        {:counts (vec (array-seq counts))
-         :speed  (if (pos? n) (/ speed n) 0.0)
-         :xs     (mapv (fn [t]
-                         (when (pos? (aget counts t))
-                           (let [a (js/Math.atan2 (aget sx t) (aget cx t))]
-                             (/ (mod a tau) tau))))
-                       (range k))}))))
+(def ^:private lookahead
+  "Seconds of steps scheduled ahead of the audio clock."
+  0.25)
 
 (defn update!
-  "Set the sound from the world. Call a few times a second. `running?`
-  false (paused) lets the tones and drone fade and stops the chimes."
+  "Collect the colour changes since the last call and schedule the
+  pulse's steps up to `lookahead` ahead. `running?` false (paused) lets
+  the pending changes fade without playing."
   [world running?]
   (when (and world (= :playing @!status) (running-ctx?))
-    (let [{:keys [ctx drone]} @!a
-          {:keys [counts speed xs]} (world-summary world)
-          k     (count counts)
-          total (max 1 (reduce + counts))]
-      (set-tones! k)
-      (doseq [[i {:keys [gain pan]}] (map-indexed vector (:tones @!a))]
-        (set-param! (.-gain ^js gain)
-                    (if running? (sound/tone-gain (/ (nth counts i) total)) 0)
-                    ctx)
-        (when pan
-          (set-param! (.-pan ^js pan) (sound/pan (nth xs i)) ctx)))
-      (set-param! (.-frequency ^js (:filter drone)) (sound/drone-cutoff speed) ctx)
-      (set-param! (.-gain ^js (:gain drone)) (if running? 0.05 0) ctx)
-      (when-let [before (:counts @!a)]
-        (when running?
-          (let [{:keys [chimes last]} (sound/chimes before counts (now ctx) (:chimed @!a))]
-            (swap! !a assoc :chimed last)
-            (doseq [[i loudness] chimes] (chime! i loudness)))))
-      (swap! !a assoc :counts counts))))
+    (let [{:keys [^js ctx pending next-step last-call flush?]} @!a
+          changes (sim/take-changes! world)
+          pending (if (and changes (not flush?)) (sound/add-changes pending changes) pending)
+          t-now   (now ctx)
+          ;; schedule far enough ahead to cover the gap to the next call,
+          ;; which grows when the frame rate drops
+          ahead   (max lookahead (* 1.5 (- t-now (or last-call t-now))))
+          ;; after a long gap (a hidden tab), start again from now
+          start   (if (and next-step (> next-step (- t-now 0.05))) next-step (+ t-now 0.05))]
+      (swap! !a assoc :flush? false :last-call t-now)
+      (loop [t start pending pending]
+        (if (< t (+ t-now (min ahead 2)))
+          (let [{:keys [notes pending]} (sound/step pending rand)]
+            (when running?
+              (doseq [note notes] (note! t note)))
+            (recur (+ t sound/step-seconds) pending))
+          (swap! !a assoc :pending pending :next-step t))))))

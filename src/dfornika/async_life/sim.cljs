@@ -158,7 +158,35 @@
       ;; transmutation: total conversion rate from touching particles in the
       ;; last step, and the one picked to convert this particle (-1: none)
       :touch-w  (js/Float32Array. n)
-      :touch-by (js/Int32Array. n)})))
+      :touch-by (js/Int32Array. n)
+      ;; type changes since `take-changes!` last read them: how many
+      ;; particles became each type (0..k), then the sum of their x
+      ;; positions as a fraction of the width (k..2k). For the sound.
+      :changes  (js/Float64Array. (* 2 k))})))
+
+(defn- note-change!
+  "Count particle `i` becoming type `t`, for `take-changes!`."
+  [world i t]
+  (when-let [^js c (:changes world)]
+    (let [k (:k world)]
+      (aset c t (inc (aget c t)))
+      (aset c (+ k t) (+ (aget c (+ k t))
+                         (/ (aget (:xs world) i) (aget (:size world) 0)))))))
+
+(defn take-changes!
+  "The type changes (conversions and spontaneous switches) since the last
+  call, and reset the count: a vector with, for each type, nil or
+  {:n how many particles became that type, :x their mean position across
+  the world, 0..1}."
+  [world]
+  (when-let [^js c (:changes world)]
+    (let [k   (:k world)
+          out (mapv (fn [t]
+                      (let [n (aget c t)]
+                        (when (pos? n) {:n n :x (/ (aget c (+ k t)) n)})))
+                    (range k))]
+      (.fill c 0)
+      out)))
 
 (def ^:private per-particle
   "The world's per-particle arrays, with how many slots each particle has."
@@ -544,6 +572,7 @@
         (let [j (aget touch-by i)]
           (if (and (>= j 0) (neg? (aget touch-by j)))
             (do (aset types i (aget types j))
+                (note-change! world i (aget types j))
                 (dotimes [c k]
                   (aset genes (+ (* k i) c) (aget genes (+ (* k j) c))))
                 (recur (inc i) (inc converted)))
@@ -566,6 +595,7 @@
                   ;; uniform over the other k-1 types
                   t   (let [r (rand-int (dec k))] (if (>= r old) (inc r) r))]
               (aset types i t)
+              (note-change! world i t)
               (dotimes [c k]
                 (aset genes (+ (* k i) c) (aget matrix (+ (* k t) c))))
               (recur (inc i) (inc switched)))

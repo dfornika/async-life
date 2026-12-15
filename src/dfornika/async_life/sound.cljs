@@ -3,13 +3,14 @@
   without a browser. `dfornika.async-life.audio` turns these into Web Audio
   nodes.
 
-  - Each colour hums a soft tone on a major pentatonic scale, louder the
-    bigger its share of the particles, silent once it dies out, panned to
-    where its particles are on the screen.
-  - A low drone underneath gets brighter as the particles move faster.
-  - A colour that gains particles (by conversion, a spontaneous switch or
-    the Add brush) rings a short chime an octave above its tone. Chimes are
-    rate-limited, so a burst of conversions stays a sprinkle.")
+  The sound is a soft, randomised sequencer driven by colour changes.
+  Every particle that changes colour (by transmutation or a spontaneous
+  switch) adds to that colour's pending count. On each step of a slow
+  pulse, a colour with changes pending may ring one note: its own step of
+  a major pentatonic scale, sometimes an octave up, panned to where the
+  changes happened, in that colour's own timbre. Pending counts fade from
+  step to step, so the music follows what's happening now. A still world
+  is silent; a busy one plinks along.")
 
 (def base-freq
   "The lowest colour's tone, in Hz (A3)."
@@ -29,28 +30,6 @@
 
 (defn clamp [x lo hi] (-> x (max lo) (min hi)))
 
-(def tone-level
-  "How loud all the colour tones are together, before the master volume."
-  0.5)
-
-(defn tone-gain
-  "The volume of a colour with `share` (0..1) of the particles. Grows with
-  the share, so the colours that dominate dominate the sound too, and is
-  zero for a colour with none left, so extinctions and comebacks are
-  heard. The gains of all colours add up to at most `tone-level`."
-  [share]
-  (if (pos? share)
-    (* tone-level (clamp share 0 1))
-    0.0))
-
-(defn drone-cutoff
-  "Low-pass cutoff in Hz for the drone, from the particles' average speed
-  (world units per second). Doubles for each doubling of speed above
-  0.02, from 180 Hz up to about 2 kHz."
-  [speed]
-  (let [octaves (clamp (/ (js/Math.log (/ (max speed 1e-6) 0.02)) (js/Math.log 2)) 0 3.5)]
-    (* 180.0 (js/Math.pow 2 octaves))))
-
 (defn pan
   "Stereo position (-0.8 left .. 0.8 right) for a colour whose particles
   sit, on average, at fraction `x` (0..1) across the world."
@@ -59,31 +38,83 @@
     (clamp (* 1.6 (- x 0.5)) -0.8 0.8)
     0.0))
 
-(def chime-gap
-  "Seconds before the same colour may chime again."
-  0.6)
+(def step-seconds
+  "Time between steps of the pulse: eighth notes at 96 beats a minute."
+  (/ 60 96 2))
 
-(def max-chimes
-  "Chimes started at most per update."
+(def max-notes
+  "Notes started at most per step."
   2)
 
-(defn chimes
-  "Which colours chime now. `before` and `after` are particle counts per
-  colour; `now` is the time in seconds; `last` maps colour to the time it
-  last chimed. Colours that gained particles chime, biggest gain first, at
-  most `max-chimes` of them and none within `chime-gap` of its last chime.
-  Each chime's loudness (0..1) grows with the gain. Returns
-  {:chimes [[colour loudness] ...] :last updated-last}. Counts of
-  different lengths (the colours changed) mean no chimes."
-  [before after now last]
-  (if (not= (count before) (count after))
-    {:chimes [] :last {}}
-    (let [gains  (->> (map - after before)
-                      (map-indexed vector)
-                      (filter (fn [[i g]] (and (pos? g)
-                                               (>= (- now (get last i js/-Infinity)) chime-gap))))
-                      (sort-by (comp - second))
-                      (take max-chimes))
-          picked (mapv (fn [[i g]] [i (clamp (/ (js/Math.sqrt g) 5) 0.15 1)]) gains)]
-      {:chimes picked
-       :last   (reduce (fn [m [i]] (assoc m i now)) last picked)})))
+(def fade
+  "How much of each colour's pending count is left after a step."
+  0.6)
+
+(def max-pending
+  "Pending changes kept per colour, so a burst doesn't ring for long."
+  12.0)
+
+(defn add-changes
+  "Add `changes` (from `sim/take-changes!`: per colour nil or {:n :x}) to
+  `pending` (per colour {:n :x}, :x a running mean). A different number
+  of colours starts over."
+  [pending changes]
+  (let [k       (count changes)
+        pending (if (= k (count pending)) pending (vec (repeat k {:n 0 :x 0.5})))]
+    (mapv (fn [{pn :n px :x :as p} c]
+            (if-let [{cn :n cx :x} c]
+              (let [n (+ pn cn)]
+                {:n (min max-pending n) :x (/ (+ (* pn px) (* cn cx)) n)})
+              p))
+          pending changes)))
+
+(defn- pick
+  "Index picked from `weights` with probability proportional to its
+  weight, given a uniform `r` in [0, 1)."
+  [weights r]
+  (let [total (reduce + weights)]
+    (loop [i 0 acc 0.0]
+      (let [acc (+ acc (nth weights i))]
+        (if (or (< (* r total) acc) (= i (dec (count weights))))
+          i
+          (recur (inc i) acc))))))
+
+(defn step
+  "One step of the pulse. `rand` gives uniform numbers in [0, 1). Rings
+  up to `max-notes` notes, more likely the more changes are pending: a
+  colour with pending count n plays with chance 1 - e^-n, and each note
+  uses up one of its count. Then every pending count fades. Returns
+  {:notes [{:color :octave :x :loudness}] :pending pending'}."
+  [pending rand]
+  (let [play (loop [pending pending notes [] tries max-notes]
+               (let [played  (set (map :color notes))
+                     ;; one note per colour per step
+                     weights (vec (map-indexed (fn [i p] (if (played i) 0 (:n p))) pending))
+                     total   (reduce + 0 weights)]
+                 (if (or (zero? tries) (< total 0.5))
+                   [pending notes]
+                   (let [i (pick weights (rand))
+                         n (:n (nth pending i))]
+                     (if (< (rand) (- 1 (js/Math.exp (- n))))
+                       (recur (update-in pending [i :n] #(max 0 (dec %)))
+                              (conj notes {:color    i
+                                           :octave   (if (< (rand) 0.25) 1 0)
+                                           :x        (:x (nth pending i))
+                                           :loudness (clamp (+ 0.45 (* 0.12 (js/Math.log2 (+ 1 n)))) 0 1)})
+                              (dec tries))
+                       [pending notes])))))
+        [pending notes] play]
+    {:notes   notes
+     :pending (mapv #(update % :n * fade) pending)}))
+
+(defn voice
+  "The timbre of colour `i`: an oscillator wave, how long the note rings
+  (seconds), and how loud a bell-like overtone is (0 for none). The
+  colours cycle through five voices."
+  [i]
+  (nth [{:wave "sine"     :decay 1.1 :bell 0.25}
+        {:wave "triangle" :decay 0.6 :bell 0}
+        {:wave "sine"     :decay 0.45 :bell 0}
+        {:wave "triangle" :decay 1.4 :bell 0.15}
+        {:wave "sine"     :decay 0.8 :bell 0.4}]
+       (mod i 5)))
