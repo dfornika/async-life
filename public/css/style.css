@@ -321,6 +321,7 @@ textarea.edn:focus { outline: none; border-color: var(--accent); }
 
 textarea.code { font-size: 12.5px; line-height: 1.45; tab-size: 2; }
 .edn-status.error { color: #ff7a93; }
+.hint.error { color: #ff7a93; }
 details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 pre.help {
   margin: 6px 0 0;
