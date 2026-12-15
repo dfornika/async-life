@@ -1,0 +1,138 @@
+(ns dfornika.async-life.render
+  "Draws the world with PixiJS: one additive-blended glow sprite per
+  particle in a ParticleContainer, plus an optional fading rectangle that
+  leaves motion trails.
+
+  The Pixi app is created once and kept across hot reloads. React only
+  supplies a host element; the canvas is moved into whichever host is
+  mounted."
+  (:require ["pixi.js" :as pixi]
+            [dfornika.async-life.palette :as palette]))
+
+(def background-color 0x05050a)
+
+;; {:app :container :fade :texture :world}
+(defonce !pixi (atom nil))
+(defonce !host (atom nil))
+
+(defn- glow-texture
+  "A soft white dot on a transparent background. Tinted per particle."
+  []
+  (let [size   64
+        half   (/ size 2)
+        ^js canvas (js/document.createElement "canvas")
+        _      (set! (.-width canvas) size)
+        _      (set! (.-height canvas) size)
+        ^js ctx (.getContext canvas "2d")
+        ^js grad (.createRadialGradient ctx half half 0 half half half)]
+    (.addColorStop grad 0.0 "rgba(255,255,255,1)")
+    (.addColorStop grad 0.2 "rgba(255,255,255,0.85)")
+    (.addColorStop grad 0.5 "rgba(255,255,255,0.25)")
+    (.addColorStop grad 1.0 "rgba(255,255,255,0)")
+    (set! (.-fillStyle ctx) grad)
+    (.fillRect ctx 0 0 size size)
+    (.from pixi/Texture canvas)))
+
+(defn- show-in-host! []
+  (when-let [^js app (:app @!pixi)]
+    (when-let [^js host @!host]
+      (.appendChild host (.-canvas app))
+      (set! (.-resizeTo app) host))))
+
+(defn attach!
+  "Called by the React stage component when its element mounts."
+  [el]
+  (reset! !host el)
+  (show-in-host!))
+
+(defn detach!
+  "Called by the React stage component when its element unmounts."
+  []
+  (reset! !host nil)
+  (when-let [^js app (:app @!pixi)]
+    (set! (.-resizeTo app) nil)
+    (.remove (.-canvas app))))
+
+(defn create!
+  "Start Pixi once. `on-tick` is called every frame with the Pixi ticker."
+  [on-tick]
+  (when-not @!pixi
+    (let [^js app (pixi/Application.)]
+      (reset! !pixi {:app nil})
+      (-> (.init app #js {:background            background-color
+                          :antialias             true
+                          :preference            "webgl"
+                          ;; needed so trails can draw over the last frame
+                          :preserveDrawingBuffer true
+                          :autoDensity           true
+                          :resolution            (or js/window.devicePixelRatio 1)
+                          :width                 800
+                          :height                800})
+          (.then
+           (fn []
+             (let [^js fade      (-> (pixi/Graphics.)
+                                     (.rect 0 0 1 1)
+                                     (.fill #js {:color background-color}))
+                   ^js container (pixi/ParticleContainer.
+                                  #js {:dynamicProperties #js {:position true
+                                                               :vertex   true
+                                                               :color    false}})
+                   ^js stage     (.-stage app)]
+               (set! (.-blendMode container) "add")
+               (.addChild stage fade)
+               (.addChild stage container)
+               (reset! !pixi {:app       app
+                              :fade      fade
+                              :container container
+                              :texture   (glow-texture)
+                              :world     nil})
+               (.add (.-ticker app) (fn [ticker] (on-tick ticker)))
+               (show-in-host!))))))))
+
+(defn- rebuild-particles!
+  "Replace every sprite after the world was respawned."
+  [world]
+  (let [{:keys [n k types]} world
+        texture             (:texture @!pixi)
+        ^js container       (:container @!pixi)]
+    (.removeParticles container)
+    (dotimes [i n]
+      (.addParticle container
+                    (pixi/Particle. #js {:texture texture
+                                         :anchorX 0.5
+                                         :anchorY 0.5
+                                         :tint    (palette/color-int (aget types i) k)})))
+    (swap! !pixi assoc :world world)))
+
+(defn draw!
+  "Copy positions from the world onto the sprites."
+  [world {:keys [trail particle-size]}]
+  (let [state         @!pixi
+        ^js app       (:app state)
+        ^js container (:container state)
+        ^js fade      (:fade state)]
+    (when container
+      (when-not (identical? world (:world @!pixi))
+        (rebuild-particles! world))
+      (let [{:keys [n xs ys]} world
+            ^js screen     (.-screen app)
+            w              (.-width screen)
+            h              (.-height screen)
+            ^js background (.. app -renderer -background)
+            particles      (.-particleChildren container)
+            scale          (/ (* particle-size (/ (min w h) 800.0)) 64.0)]
+        ;; Trails: instead of clearing, paint a translucent rectangle over
+        ;; the previous frame.
+        (if (pos? trail)
+          (do (set! (.-clearBeforeRender background) false)
+              (set! (.-visible fade) true)
+              (set! (.-alpha fade) (- 1.0 trail))
+              (.set (.-scale fade) w h))
+          (do (set! (.-clearBeforeRender background) true)
+              (set! (.-visible fade) false)))
+        (dotimes [i n]
+          (let [^js p (aget particles i)]
+            (set! (.-x p) (* w (aget xs i)))
+            (set! (.-y p) (* h (aget ys i)))
+            (set! (.-scaleX p) scale)
+            (set! (.-scaleY p) scale)))))))
