@@ -16,7 +16,8 @@
 ;; :warnings [...]}
 (defonce !status (r/atom {:status :off}))
 
-;; {:code the code being run, :f the compiled function, :t simulated
+;; {:key what's being run (see `script-key`), :f the compiled function (or
+;;  :fs, one per colour, in per-colour mode), :t simulated
 ;;  seconds since it started, :since seconds since its last call, :out its
 ;;  last checked output, :state what it asked to be handed back,
 ;;  :shifted? whether the world's matrix differs from the rule map's}
@@ -33,17 +34,42 @@
     (sim/shift-matrix! world (:matrix rs)))
   (swap! !rt assoc :shifted? false))
 
-(defn- start! [code]
-  (reset! !rt {:code code})
+(defn- script-key
+  "What identifies the running script: the mode and its code."
+  [layer]
+  (when layer
+    (if (= :per-color (:mode layer))
+      [:per-color (:per-color layer)]
+      [:whole (:code layer)])))
+
+(defn- color-name [i] (str "Colour " (inc i)))
+
+(defn- compile-all
+  "Compile the script for `key` with `compile`, and start it."
+  [compile [mode code]]
+  (if (= mode :whole)
+    (let [{:keys [f error]} (compile code)]
+      (if f
+        (do (swap! !rt assoc :f f :t 0.0 :since js/Infinity :out {})
+            (set-status! {:status :running}))
+        (set-status! {:status :error :message error})))
+    (let [results (mapv #(when % (compile %)) code)
+          fs      (mapv :f results)
+          errors  (vec (keep-indexed (fn [i r] (when-let [e (:error r)] (str (color-name i) ": " e)))
+                                     results))]
+      (if (or (some some? fs) (empty? errors))
+        (do (swap! !rt assoc :fs fs :f ::per-color :t 0.0 :since js/Infinity :out {}
+                   :states (vec (repeat (count fs) nil)) :dead errors)
+            (set-status! {:status :running :warnings errors}))
+        (set-status! {:status :error :message (first errors) :warnings (rest errors)})))))
+
+(defn- start! [key]
+  (reset! !rt {:key key})
   (set-status! {:status :loading})
   (let [go (fn [compile]
              ;; skip if the code changed again while the module loaded
-             (when (= code (:code @!rt))
-               (let [{:keys [f error]} (compile code)]
-                 (if f
-                   (do (swap! !rt assoc :f f :t 0.0 :since js/Infinity :out {})
-                       (set-status! {:status :running}))
-                   (set-status! {:status :error :message error})))))]
+             (when (= key (:key @!rt))
+               (compile-all compile key)))]
     (if (lazy/ready? compiler)
       (go @compiler)
       (-> (lazy/load compiler)
@@ -57,20 +83,61 @@
   "Start, restart or stop the script to match the rule map. Cheap when
   nothing changed, so it's called every frame."
   [world rs]
-  (let [code (:code (rules/script-layer rs))]
-    (when (not= code (:code @!rt))
+  (let [key (script-key (rules/script-layer rs))]
+    (when (not= key (:key @!rt))
       (restore-matrix! world rs)
-      (if code
-        (start! code)
+      (if key
+        (start! key)
         (do (reset! !rt {})
             (set-status! {:status :off}))))))
 
 (defn restart!
   "Run the script again from t = 0, with no state."
   []
-  (swap! !rt assoc :code ::restart))
+  (swap! !rt assoc :key ::restart))
 
 (defn running? [] (some? (:f @!rt)))
+
+(defn- call-safely [f input]
+  (try {:value (f input)}
+       (catch :default e {:error (or (ex-message e) (str e))})))
+
+(defn- run-per-color!
+  "Call each colour's function and put the rows they return into the
+  world's matrix. A function that throws is stopped; the others go on."
+  [world rs input]
+  (let [{:keys [fs states]} @!rt
+        k       (count fs)
+        evolved (when (rules/evolution rs) (sim/mean-genomes world))
+        outs    (mapv (fn [i f]
+                        (when f
+                          (let [res (call-safely f (script/color-input
+                                                    (assoc input :state (get states i))
+                                                    i (get evolved i)))]
+                            (if-let [err (:error res)]
+                              {:error (str (color-name i) " stopped at t = "
+                                           (.toFixed (:t input) 1) "s: " err)
+                               :dead? true}
+                              (let [{:keys [error] :as checked} (script/check-row (:value res) k)]
+                                (if error
+                                  (assoc checked :error (str (color-name i) ": " error))
+                                  checked))))))
+                      (range k) fs)
+        rows    (mapv :row outs)
+        dead    (keep-indexed (fn [i o] (when (:dead? o) i)) outs)]
+    (swap! !rt (fn [rt]
+                 (-> rt
+                     (assoc :states (mapv (fn [o s] (if (contains? o :state) (:state o) s))
+                                          outs states))
+                     (update :fs #(reduce (fn [fs i] (assoc fs i nil)) % dead))
+                     (update :dead into (keep #(when (:dead? %) (:error %)) outs)))))
+    (if (some some? rows)
+      (do (sim/shift-matrix! world (script/assemble (:matrix rs) rows))
+          (swap! !rt assoc :shifted? true))
+      (restore-matrix! world rs))
+    (set-status! {:status   :running
+                  :warnings (vec (concat (:dead @!rt)
+                                         (keep #(when-not (:dead? %) (:error %)) outs)))})))
 
 (defn run-due!
   "Advance the script's clock by `sim-dt` and call it if it's due."
@@ -82,14 +149,18 @@
         (swap! !rt assoc :since 0.0)
         (let [input  (script/input rs (sim/type-counts world) t
                                    (if (js/isFinite since) since 0.0) state)
-              result (try {:value (f input)}
-                          (catch :default e {:error (or (ex-message e) (str e))}))]
-          (if-let [err (:error result)]
+              result (when-not (= f ::per-color) (call-safely f input))]
+          (cond
+            (= f ::per-color)
+            (run-per-color! world rs input)
+
+            (:error result)
             (do (restore-matrix! world rs)
                 (swap! !rt assoc :f nil :out {})
                 (set-status! {:status  :error
                               :message (str "The function stopped with an error at t = "
-                                            (.toFixed t 1) "s: " err)}))
+                                            (.toFixed t 1) "s: " (:error result))}))
+            :else
             (let [{:keys [out errors]} (script/check-output (:value result) (count (:colors rs)))]
               (if-let [m (:matrix out)]
                 (do (sim/shift-matrix! world m)

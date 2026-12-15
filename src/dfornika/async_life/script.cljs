@@ -36,6 +36,22 @@
   (mat k f) to build a k×k matrix from (f i j), (mmap f m) to map over a
   matrix, (blend m1 m2 f), and (shift m n) to rotate a matrix's colours.
 
+  Per-colour mode (`:mode :per-color`) gives each colour a function of its
+  own, kept in `:per-color` (one code string per colour, nil to leave a
+  colour's row as the matrix has it). Each gets its colour's row of the
+  matrix and returns a new row, so colours can have different
+  personalities:
+
+      :layers {:script {:mode :per-color
+                        :every 0.1
+                        :per-color [\"(fn [{:keys [row]}] row)\" nil ...]}}
+
+  Input: :me (its colour's index), :row (its row of the matrix), :evolved
+  (its colour's average genome when evolution is on, else nil), :count and
+  :share (its own), plus :t :dt :k :base :counts :shares :total and :state
+  as above. Output: a row of k numbers from -1 to 1, or nil for the
+  matrix's row, or {:row row :state anything}.
+
   Everything here is pure (no SCI), so it's tested under node.")
 
 ;; ---------------------------------------------------------------------------
@@ -126,8 +142,100 @@
 
 (def preset-code (into {} (map (fn [[id _ code]] [id code]) presets)))
 
+;; ---------------------------------------------------------------------------
+;; Per-colour personalities
+
+(def personalities
+  "[id label code] for per-colour mode, in the order the UI shows them.
+  Each is the function for one colour."
+  [[:shy "Shy"
+    ";; Shy: while my colour is below its fair share, I keep close to my
+;; own kind and back away from everyone else. Once we're back to strength
+;; I act as the matrix says.
+(fn [{:keys [me k row share]}]
+  (if (< share (/ 1 k))
+    (mapv (fn [j v] (if (= j me) 0.8 (min v -0.5))) (range k) row)
+    row))"]
+
+   [:social "Social"
+    ";; Social: I warm to whichever colour is most common right now, and
+;; keep a little of my usual feelings for the rest.
+(fn [{:keys [me k row counts]}]
+  (let [top (apply max-key counts (range k))]
+    (mapv (fn [j v] (if (= j top) 0.9 (* 0.6 v))) (range k) row)))"]
+
+   [:fickle "Fickle"
+    ";; Fickle: every 8 seconds I fall for a different colour, round the
+;; colour wheel, and lose interest in the others.
+(fn [{:keys [t me k row]}]
+  (let [crush (mod (+ me 1 (floor (/ t 8))) k)]
+    (mapv (fn [j v] (if (= j crush) 1 (* 0.3 v))) (range k) row)))"]
+
+   [:loyal "Loyal"
+    ";; Loyal: I stick to my own colour and keep everyone else at a
+;; polite distance.
+(fn [{:keys [me k]}]
+  (mapv (fn [j] (if (= j me) 0.9 -0.2)) (range k)))"]
+
+   [:hunter "Hunter"
+    ";; Hunter: I chase the rarest other colour and steer clear of the most
+;; common one, so I keep picking on whoever is weakest.
+(fn [{:keys [me k row counts]}]
+  (let [others (remove #{me} (range k))
+        prey   (apply min-key counts others)
+        threat (apply max-key counts others)]
+    (-> row
+        (assoc prey 1)
+        (assoc threat -0.7))))"]
+
+   [:restless "Restless"
+    ";; Restless: my feelings drift, each towards a different colour at its
+;; own pace, and I count how many times I've gone round (in :state).
+(fn [{:keys [t me k row state]}]
+  {:row   (mapv (fn [j v]
+                  (clamp (+ v (* 0.7 (sin (+ (* 0.3 t) (* 2 j) me)))) -1 1))
+                (range k) row)
+   :state (floor (/ (* 0.3 t) tau))})"]
+
+   [:copycat "Copycat"
+    ";; Copycat: I feel about everyone the way the most common colour does,
+;; so I tend to join whatever is winning.
+(fn [{:keys [me k base counts]}]
+  (let [top (apply max-key counts (remove #{me} (range k)))]
+    (assoc (base top) me (get-in base [top top]))))"]
+
+   [:evolver "Evolver"
+    ";; Evolver: with evolution on, I lean towards what evolution has found
+;; for my colour, pulling the matrix after it. Without evolution I act as
+;; the matrix says.
+(fn [{:keys [row evolved]}]
+  (if evolved
+    (mapv (fn [r e] (+ r (* 0.5 (- e r)))) row evolved)
+    row))"]])
+
+(def personality-code (into {} (map (fn [[id _ code]] [id code]) personalities)))
+
+(defn personality-of
+  "The id of the personality whose code is exactly `code`, or nil."
+  [code]
+  (some (fn [[id _ c]] (when (= c code) id)) personalities))
+
+(defn default-cast
+  "Code for `k` colours, each with a different personality where possible."
+  [k]
+  (let [order [:shy :social :fickle :hunter :loyal :restless :copycat :evolver]]
+    (mapv #(personality-code (nth order (mod % (count order)))) (range k))))
+
+(defn fit-per-color
+  "`per-color` padded with nils or cut to `k` entries."
+  [per-color k]
+  (let [v (vec (take k per-color))]
+    (into v (repeat (- k (count v)) nil))))
+
+(def modes #{:whole :per-color})
+
 (def defaults
-  {:every 0.1 :code (preset-code :drift)})
+  {:every 0.1 :mode :whole :code (preset-code :drift)})
 
 (def every-limits [0.02 5.0])
 
@@ -279,6 +387,43 @@
               :when (not (contains? known key))]
         (err! (str "Unknown key " (pr-str key) " in the result, so it has no effect")))
       {:out @out :errors @errors})))
+
+(defn color-input
+  "The map colour `me`'s function is called with: `whole` (from `input`)
+  plus its own row, counts and average genome."
+  [whole me evolved]
+  (assoc whole
+         :me      me
+         :row     (get (:base whole) me)
+         :evolved evolved
+         :count   (get (:counts whole) me)
+         :share   (get (:shares whole) me)))
+
+(defn check-row
+  "Check what a colour's function returned, for `k` colours. Returns
+  {:row clamped-row-or-nil :state s :error message-or-nil}."
+  [result k]
+  (let [[row state] (if (map? result) [(:row result) (:state result)] [result nil])]
+    (cond
+      (and (map? result) (seq (remove #{:row :state} (keys result))))
+      {:error (str "The result map should have only :row and :state, not "
+                   (pr-str (vec (remove #{:row :state} (keys result)))))}
+
+      (nil? row) {:row nil :state state}
+
+      (not (and (sequential? row) (= k (count row))))
+      {:error (str "It should return a row of " k " numbers (one per colour), not "
+                   (pr-str row))}
+
+      (not (every? finite? row))
+      {:error "The row should hold only numbers"}
+
+      :else {:row (mapv #(clamp % -1 1) row) :state state})))
+
+(defn assemble
+  "The matrix with row i replaced by `rows` i wherever that isn't nil."
+  [base rows]
+  (vec (map-indexed (fn [i row] (or (get rows i) row)) base)))
 
 (defn apply-to-rules
   "The rule map with a script's checked output laid over it: physics

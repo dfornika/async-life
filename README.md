@@ -137,6 +137,33 @@ Heartbeat), a live view of the matrix the script is using, and a list of
 the inputs, outputs and helpers. `src/dfornika/async_life/script.cljs`
 documents them in full.
 
+The Script tab has a second mode, **Per colour**, where each colour gets
+its own small function instead of one function for the whole matrix:
+
+```clojure
+:layers {:script {:mode :per-color
+                  :every 0.1
+                  :per-color ["(fn [{:keys [me row shares]}] ...)" ; colour 0
+                              nil                                  ; colour 1 keeps its matrix row
+                              ...]}}
+```
+
+Each function gets its own row of the matrix (`:row`), which colour it is
+(`:me`), its `:count` and `:share`, plus everything the whole-matrix
+function gets, and returns a new row (or `{:row ... :state ...}`, or nil
+to leave the row alone). The rows are put back together into the matrix.
+The tab offers eight personalities to give colours: Shy, Social, Fickle,
+Hunter, Loyal, Restless, Copycat and Evolver, and a button that gives
+every colour a different one. The whole-matrix code is kept while you use
+per-colour mode, and the other way round.
+
+With evolution on, each colour's function moves its whole colour: every
+particle keeps its own evolved difference from the colour's row. Each
+function also gets `:evolved`, the average evolved row of its colour, so
+a function can follow evolution or push against it (Evolver leans toward
+it). A function that throws an error is switched off by itself, and the
+tab says which colour it was.
+
 The code runs in [SCI](https://github.com/babashka/sci), a Clojure
 interpreter, sandboxed: no JavaScript, page or network access, since rule
 maps travel in share links. SCI is a separate build module that the page

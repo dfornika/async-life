@@ -111,7 +111,7 @@
                 (:errors (rules/validate (assoc-in rs [:layers :script] {:code 3}))))))
     (testing "code keeps its line breaks in the editor and round-trips"
       (let [code "(fn [{:keys [t]}]\n  ;; a \"quoted\" word and a \\ backslash\n  {:physics {:force 5}})"
-            r    (assoc-in rs [:layers :script] {:every 0.2 :code code})
+            r    (assoc-in rs [:layers :script] {:mode :whole :every 0.2 :code code})
             text (rules/format-edn r)
             back (rules/parse text)]
         (is (empty? (:errors back)) text)
@@ -123,3 +123,57 @@
       (doseq [[id _ code] script/presets]
         (is (empty? (:errors (rules/validate (assoc-in rs [:layers :script] {:every 0.1 :code code}))))
             (str id))))))
+
+(deftest per-color-pieces
+  (let [rs    (rules/generate :random 3)
+        whole (script/input rs [10 30 60] 5.0 0.1 nil)]
+    (testing "each colour sees its own row and numbers"
+      (let [in (script/color-input whole 2 [0.1 0.2 0.3])]
+        (is (= 2 (:me in)))
+        (is (= (get (:matrix rs) 2) (:row in)))
+        (is (= 60 (:count in)))
+        (is (= 0.6 (:share in)))
+        (is (= [0.1 0.2 0.3] (:evolved in)))
+        (is (= 5.0 (:t in)))))
+    (testing "rows are checked"
+      (is (= {:row [1 -1 0.5] :state nil} (script/check-row [3 -3 0.5] 3)))
+      (is (= {:row nil :state nil} (script/check-row nil 3)))
+      (is (= {:row [0 0 0] :state 7} (script/check-row {:row [0 0 0] :state 7} 3)))
+      (is (str/includes? (:error (script/check-row [1 2] 3)) "row of 3 numbers"))
+      (is (:error (script/check-row [1 js/NaN 0] 3)))
+      (is (:error (script/check-row {:matrix [[1]]} 3))))
+    (testing "rows go into the matrix"
+      (is (= [[1 1] [0 0]] (script/assemble [[0 0] [0 0]] [[1 1] nil]))))
+    (is (= ["a" nil nil] (script/fit-per-color ["a"] 3)))
+    (is (= ["a"] (script/fit-per-color ["a" "b"] 1)))
+    (is (= 5 (count (distinct (script/default-cast 5)))) "different personalities")))
+
+(deftest per-color-mode-in-the-rule-map
+  (let [rs (rules/with-script (rules/generate :random 4) true)
+        pc (rules/with-script-mode rs :per-color)]
+    (testing "switching keeps both kinds of code"
+      (is (= :per-color (:mode (rules/script-layer pc))))
+      (is (= 4 (count (:per-color (rules/script-layer pc)))))
+      (is (= (:code (rules/script-layer rs)) (:code (rules/script-layer pc))))
+      (let [back (rules/with-script-mode pc :whole)]
+        (is (= :whole (:mode (rules/script-layer back))))
+        (is (= (:per-color (rules/script-layer pc)) (:per-color (rules/script-layer back))))))
+    (testing "valid, and round-trips through the editor and links"
+      (let [r (assoc-in pc [:layers :script :per-color 1] nil)]
+        (is (empty? (:errors (rules/validate r))))
+        (is (= r (:rules (rules/parse (rules/format-edn r)))) (rules/format-edn r))
+        (is (= r (:rules (rules/parse (rules/compact-edn r)))))))
+    (testing "a mode with no functions yet gets a cast"
+      (let [{:keys [rules errors]} (rules/validate (assoc-in rs [:layers :script :mode] :per-color))]
+        (is (empty? errors))
+        (is (= (script/default-cast 4) (:per-color (rules/script-layer rules))))))
+    (testing "validation"
+      (is (some #(str/includes? % ":mode should be")
+                (:errors (rules/validate (assoc-in rs [:layers :script :mode] :each)))))
+      (is (some #(str/includes? % "should have 4 entries")
+                (:errors (rules/validate (assoc-in pc [:layers :script :per-color] [nil])))))
+      (is (some #(str/includes? % "entry 2")
+                (:errors (rules/validate (assoc-in pc [:layers :script :per-color 2] 5))))))
+    (testing "changing the number of colours resizes the functions"
+      (is (= 6 (count (:per-color (rules/script-layer (rules/with-color-count pc :random 6))))))
+      (is (empty? (:errors (rules/validate (rules/with-color-count pc :random 2))))))))
