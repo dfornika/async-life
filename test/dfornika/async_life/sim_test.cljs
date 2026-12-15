@@ -20,11 +20,11 @@
       (is (close? -0.4 (sim/force-kernel (/ (+ 1 beta) 2) -0.4 beta))))))
 
 (deftest torus-wrapping
-  (is (close? -0.1 (sim/wrap-delta 0.9)))
-  (is (close? 0.1 (sim/wrap-delta -0.9)))
-  (is (close? 0.25 (sim/wrap-delta 0.25)))
-  (is (close? 0.2 (sim/wrap-pos 1.2)))
-  (is (close? 0.8 (sim/wrap-pos -0.2)))
+  (is (close? -0.1 (sim/wrap-delta 0.9 1.0)))
+  (is (close? 0.1 (sim/wrap-delta -0.9 1.0)))
+  (is (close? 0.25 (sim/wrap-delta 0.25 1.0)))
+  (is (close? 0.2 (sim/wrap-pos 1.2 1.0)))
+  (is (close? 0.8 (sim/wrap-pos -0.2 1.0)))
   (testing "sides other than 1"
     (is (close? -0.2 (sim/wrap-delta 1.8 2.0)))
     (is (close? 0.5 (sim/wrap-delta 0.5 2.0)))
@@ -66,6 +66,9 @@
 (defn- forces [world]
   [(vec (array-seq (:fxs world))) (vec (array-seq (:fys world)))])
 
+(defn- counts [world]
+  [(vec (array-seq (:nbrs world))) (vec (array-seq (:kins world)))])
+
 (deftest grid-matches-brute-force
   (doseq [aspect [1.0 1.8 0.5]
           r-max  [0.1 0.15 0.22]]
@@ -74,8 +77,13 @@
                      (sim/set-matrix! (sim/matrix-preset :random 5)))
           label  (str "aspect " aspect ", r-max " r-max)
           [bx by] (forces (sim/compute-forces-brute! world params))
-          [gx gy] (forces (sim/compute-forces-grid! world params))]
+          [bn bk] (counts world)
+          [gx gy] (forces (sim/compute-forces-grid! world params))
+          [gn gk] (counts world)]
       (is (some #(not (zero? %)) bx) "particles actually interact")
+      (is (= bn gn) (str "neighbour counts, " label))
+      (is (= bk gk) (str "same-colour counts, " label))
+      (is (every? true? (map <= bk bn)))
       (is (every? true? (map close? bx gx)) (str "x forces, " label))
       (is (every? true? (map close? by gy)) (str "y forces, " label)))))
 
@@ -90,6 +98,69 @@
       (is (every? #(and (<= 0.0 %) (< % w)) (array-seq (:xs world))))
       (is (every? #(and (<= 0.0 %) (< % h)) (array-seq (:ys world))))
       (is (every? js/isFinite (array-seq (:vxs world)))))))
+
+(defn- genome [world i]
+  (let [k (:k world)]
+    (vec (array-seq (.subarray (:genes world) (* k i) (* k (inc i)))))))
+
+(defn- matrix-row [world t]
+  (let [k (:k world)]
+    (vec (array-seq (.subarray (:matrix world) (* k t) (* k (inc t)))))))
+
+(deftest every-genome-starts-as-its-matrix-row
+  (let [world (-> (sim/make-world 200 4)
+                  (sim/set-matrix! (sim/matrix-preset :random 4)))]
+    (dotimes [i 200]
+      (is (= (genome world i) (matrix-row world (aget (:types world) i)))))
+    (is (every? true? (map close?
+                           (flatten (sim/mean-genomes world))
+                           (flatten (map #(matrix-row world %) (range 4))))))))
+
+(deftest selection-copies-the-fittest-within-each-colour
+  (let [n     400
+        world (-> (sim/make-world n 3)
+                  (sim/set-matrix! (sim/matrix-preset :random 3)))
+        types (vec (array-seq (:types world)))
+        score (:score world)
+        _     (dotimes [i n] (aset score i i))  ;; higher index = fitter
+        ;; give every particle a distinct genome so copies are traceable
+        _     (dotimes [i n] (aset (:genes world) (* 3 i) (/ i n)))
+        before (mapv #(genome world %) (range n))
+        params (assoc sim/default-params :r-max 0.1)]
+    (sim/select! world params {:mutation 0.0 :replace 0.1})
+    (is (= types (vec (array-seq (:types world)))) "colours never change")
+    (doseq [t (range 3)]
+      (let [idx     (filterv #(= t (types %)) (range n))
+            m       (count idx)
+            r       (js/Math.floor (* 0.1 m))
+            losers  (take r idx)                ;; lowest scores
+            winners (take r (reverse idx))]     ;; highest scores
+        (is (= (map before winners) (map #(genome world %) losers))
+            (str "colour " t " losers became copies of the winners"))
+        (is (= (map before (drop r idx)) (map #(genome world %) (drop r idx)))
+            (str "colour " t " everyone else unchanged"))
+        (doseq [[w l] (map vector winners losers)]
+          (is (< (js/Math.abs (sim/wrap-delta (- (aget (:xs world) l) (aget (:xs world) w)) 1.0))
+                 0.1)
+              "born next to the parent"))))
+    (is (every? zero? (array-seq score)) "scores reset")))
+
+(deftest evolving-keeps-genes-in-range
+  (doseq [fitness [:crowd :kin :speed]]
+    (let [evo    {:fitness fitness :mutation 0.5 :interval 0.1 :replace 0.2}
+          params (assoc sim/default-params :evolution evo)
+          world  (-> (sim/make-world 500 4 1.5)
+                     (sim/set-matrix! (sim/matrix-preset :random 4)))]
+      (dotimes [_ 60] (sim/step! world params))
+      (is (<= 10 (sim/generation world)) (str fitness " ran selections"))
+      (is (every? #(<= -1.0 % 1.0) (array-seq (:genes world))))
+      (is (not= (sim/mean-genomes world)
+                (mapv #(matrix-row world %) (range 4)))
+          (str fitness " genomes drifted"))
+      (testing "set-matrix! puts everyone back"
+        (sim/set-matrix! world (sim/matrix-preset :clusters 4))
+        (is (zero? (sim/generation world)))
+        (is (= (genome world 0) (matrix-row world (aget (:types world) 0))))))))
 
 (deftest palette-colours
   (is (= 0xff0000 (palette/hsl->int 0 1 0.5)))

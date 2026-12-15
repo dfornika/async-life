@@ -154,6 +154,16 @@ button.primary, button.active { background: var(--accent); border-color: var(--a
   border-color: transparent;
 }
 
+.matrix .cell.readonly {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+}
+
+.generation { margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+.evolving { color: var(--accent); font-variant-numeric: tabular-nums; }
+
 .control { display: block; margin: 8px 0; }
 .control-label {
   display: flex;

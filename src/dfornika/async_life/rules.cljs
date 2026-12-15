@@ -13,12 +13,15 @@
                  :dt 0.02}
        :world   {:particles 1500}
        :look    {:trail 0.6 :glow 12}
-       :layers  {}}
+       :layers  {:evolution {:fitness :crowd   ; :crowd, :kin or :speed
+                             :mutation 0.05    ; max change per gene per copy
+                             :interval 1.0     ; seconds between selections
+                             :replace 0.05}}}  ; fraction replaced each time
 
-  `:layers` is where optional dynamic rules will go, one key per layer
-  (for example `:drift`, `:evolution`, `:energy`, `:transmutation`). None
-  are implemented yet: a layer key is kept in the map but has no effect,
-  and the editor says so.
+  `:layers` holds optional dynamic rules, one key per layer. A layer is on
+  when its key is present. `:evolution` is implemented; other planned
+  layers (`:drift`, `:energy`, `:transmutation`) are kept in the map but
+  have no effect yet, and the editor says so.
 
   Everything here is pure, so it's tested under node."
   (:require [cljs.reader :as reader]
@@ -51,10 +54,20 @@
    [:look :glow]        [2 40]})
 
 (def known-layers
-  "Dynamic layers that are implemented. Empty for now."
-  #{})
+  "Dynamic layers that are implemented."
+  #{:evolution})
 
-(def planned-layers #{:drift :evolution :energy :transmutation})
+(def planned-layers #{:drift :energy :transmutation})
+
+(def evolution-defaults
+  {:fitness :crowd :mutation 0.05 :interval 1.0 :replace 0.05})
+
+(def evolution-limits
+  {:mutation [0.0 0.5]
+   :interval [0.1 10.0]
+   :replace  [0.01 0.5]})
+
+(def fitness-ids (set (map first sim/fitness-kinds)))
 
 ;; ---------------------------------------------------------------------------
 ;; Building rule maps
@@ -86,6 +99,11 @@
 
 (defn color-count [rules] (count (:colors rules)))
 
+(defn evolution
+  "The evolution layer's settings, or nil when it's off."
+  [rules]
+  (get-in rules [:layers :evolution]))
+
 (defn sim-params
   "The parameter map `sim/step!` expects."
   [rules]
@@ -94,7 +112,15 @@
      :beta               inner
      :force-factor       force
      :friction-half-life friction
-     :dt                 dt}))
+     :dt                 dt
+     :evolution          (evolution rules)}))
+
+(defn with-evolution
+  "Turn the evolution layer on (with default settings) or off."
+  [rules on?]
+  (if on?
+    (update-in rules [:layers :evolution] #(merge evolution-defaults %))
+    (update rules :layers dissoc :evolution)))
 
 (defn with-color-count
   "Change the number of types: new colours and a new matrix of the right size."
@@ -149,10 +175,34 @@
             :when (not (number-in? v [-1 1]))]
         (str ":matrix row " i " column " j " should be a number from -1 to 1, not " (pr-str v))))))
 
+(defn- check-evolution [evo]
+  (cond
+    (nil? evo) []
+    (not (map? evo)) [":layers :evolution should be a map, like {:fitness :crowd}"]
+    :else
+    (concat
+     (when-not (contains? fitness-ids (:fitness evo))
+       [(str ":layers :evolution :fitness should be one of "
+             (str/join ", " (map pr-str (map first sim/fitness-kinds)))
+             ", not " (pr-str (:fitness evo)))])
+     (for [[k lim] evolution-limits
+           :let [v (get evo k)]
+           :when (not (number-in? v lim))]
+       (str ":layers :evolution " (pr-str k) " should be a number from "
+            (first lim) " to " (second lim)
+            (when (some? v) (str ", not " (pr-str v))))))))
+
 (defn- check-layers [{:keys [layers]}]
   (if (map? layers)
-    []
+    (check-evolution (:evolution layers))
     [":layers should be a map"]))
+
+(defn- fill-layers
+  "Fill in missing settings of the layers that have defaults."
+  [rules]
+  (if (map? (get-in rules [:layers :evolution]))
+    (update-in rules [:layers :evolution] #(merge evolution-defaults %))
+    rules))
 
 (defn- layer-warnings [{:keys [layers]}]
   (when (map? layers)
@@ -169,9 +219,10 @@
   [rules]
   (if-not (map? rules)
     {:rules nil :errors ["The rules should be a map, {...}"] :warnings []}
-    (let [filled (merge-with (fn [d v] (if (and (map? d) (map? v)) (merge d v) v))
-                             defaults
-                             rules)
+    (let [filled (-> (merge-with (fn [d v] (if (and (map? d) (map? v)) (merge d v) v))
+                                 defaults
+                                 rules)
+                     fill-layers)
           errors (vec (concat (check-colors filled)
                               (when (vector? (:colors filled)) (check-matrix filled))
                               (check-numbers filled)
@@ -216,6 +267,16 @@
                                 ks))
          "}")))
 
+(defn- format-layers [layers]
+  (str "{"
+       (str/join "\n          "
+                 (for [[k v] (sort-by key layers)]
+                   (str (pr-str k) " "
+                        (if (= k :evolution)
+                          (fmt-map v [:fitness :mutation :interval :replace])
+                          (pr-str v)))))
+       "}"))
+
 (defn format-edn
   "Readable EDN for the editor: fixed key order, one matrix row per line,
   colours four to a line."
@@ -231,7 +292,7 @@
          " :physics " (fmt-map physics [:reach :inner :force :friction :dt]) "\n"
          " :world " (fmt-map world [:particles]) "\n"
          " :look " (fmt-map look [:trail :glow]) "\n"
-         " :layers " (pr-str (or layers {}))
+         " :layers " (format-layers layers)
          (apply str (for [[k v] (sort-by key extra)]
                       (str "\n " (pr-str k) " " (pr-str v))))
          "}")))
