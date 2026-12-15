@@ -1,10 +1,14 @@
 (ns dfornika.async-life.sim
-  "Particle-life physics on a unit torus.
+  "Particle-life physics on a torus.
 
   Every particle has a type (a colour). An attraction matrix says how
   strongly a particle of type i is pulled toward (positive) or pushed
   away from (negative) a particle of type j. Up close, everything repels,
   so particles don't collapse onto each other.
+
+  The world is a w×h rectangle whose edges wrap. Its area is always 1, so
+  a rule map behaves the same whatever the shape of the window: `reshape!`
+  stretches it to match the canvas without changing particle density.
 
   The state lives in typed arrays and is updated in place, so the hot loop
   stays allocation-free. This namespace has no rendering or npm deps, so
@@ -34,14 +38,17 @@
     :else      0.0))
 
 (defn wrap-delta
-  "Shortest signed difference between two coordinates on the unit torus."
-  [d]
-  (- d (js/Math.round d)))
+  "Shortest signed difference between two coordinates on a torus whose side
+  is `len` (default 1)."
+  ([d] (- d (js/Math.round d)))
+  ([d len] (- d (* len (js/Math.round (/ d len))))))
 
 (defn wrap-pos
-  "Wrap a coordinate back into [0, 1)."
-  [x]
-  (- x (js/Math.floor x)))
+  "Wrap a coordinate back into [0, len) (default [0, 1))."
+  ([x] (- x (js/Math.floor x)))
+  ([x len] (let [p (- x (* len (js/Math.floor (/ x len))))]
+             ;; float rounding can land exactly on len
+             (if (< p len) p 0.0))))
 
 ;; ---------------------------------------------------------------------------
 ;; Attraction matrices
@@ -80,28 +87,67 @@
 ;; ---------------------------------------------------------------------------
 ;; World
 
-(defn- random-array [n]
+(defn- random-array [n len]
   (let [a (js/Float64Array. n)]
-    (dotimes [i n] (aset a i (rand)))
+    (dotimes [i n] (aset a i (* len (rand))))
     a))
 
+(def min-aspect 0.25)
+(def max-aspect 4.0)
+
+(defn dims
+  "World [w h] with area 1 and w/h = `aspect` (clamped to 1:4..4:1)."
+  [aspect]
+  (let [a (-> aspect (max min-aspect) (min max-aspect))
+        s (js/Math.sqrt a)]
+    [s (/ 1.0 s)]))
+
+(defn width [world] (aget (:size world) 0))
+(defn height [world] (aget (:size world) 1))
+
 (defn make-world
-  "A fresh world with `n` particles of `k` random types at random positions."
-  [n k]
-  (let [types (js/Uint8Array. n)]
-    (dotimes [i n] (aset types i (rand-int k)))
-    {:n       n
-     :k       k
-     :xs      (random-array n)
-     :ys      (random-array n)
-     :vxs     (js/Float64Array. n)
-     :vys     (js/Float64Array. n)
-     :fxs     (js/Float64Array. n)
-     :fys     (js/Float64Array. n)
-     :types   types
-     :cell-of (js/Int32Array. n)
-     :order   (js/Int32Array. n)
-     :matrix  (js/Float32Array. (* k k))}))
+  "A fresh world with `n` particles of `k` random types at random positions,
+  shaped for `aspect` (width / height, default 1)."
+  ([n k] (make-world n k 1.0))
+  ([n k aspect]
+   (let [types  (js/Uint8Array. n)
+         [w h]  (dims aspect)
+         size   (js/Float64Array. 2)]
+     (dotimes [i n] (aset types i (rand-int k)))
+     (aset size 0 w)
+     (aset size 1 h)
+     {:n       n
+      :k       k
+      ;; [w h], in an array so `reshape!` can change it in place
+      :size    size
+      :xs      (random-array n w)
+      :ys      (random-array n h)
+      :vxs     (js/Float64Array. n)
+      :vys     (js/Float64Array. n)
+      :fxs     (js/Float64Array. n)
+      :fys     (js/Float64Array. n)
+      :types   types
+      :cell-of (js/Int32Array. n)
+      :order   (js/Int32Array. n)
+      :matrix  (js/Float32Array. (* k k))})))
+
+(defn reshape!
+  "Stretch the world to `aspect` (width / height), moving every particle
+  proportionally. Does nothing when the shape already matches."
+  [world aspect]
+  (let [{:keys [n xs ys size]} world
+        w      (aget size 0)
+        h      (aget size 1)
+        [w' h'] (dims aspect)]
+    (when (> (js/Math.abs (- w w')) 1e-6)
+      (let [sx (/ w' w)
+            sy (/ h' h)]
+        (dotimes [i n]
+          (aset xs i (wrap-pos (* sx (aget xs i)) w'))
+          (aset ys i (wrap-pos (* sy (aget ys i)) h')))
+        (aset size 0 w')
+        (aset size 1 h')))
+    world))
 
 (defn set-matrix!
   "Copy attraction matrix `m` (vector of vectors) into the world."
@@ -118,7 +164,9 @@
 (defn compute-forces-brute!
   "O(n²) reference implementation. Writes un-scaled forces into :fxs/:fys."
   [world {:keys [r-max beta]}]
-  (let [{:keys [n k xs ys types matrix fxs fys]} world]
+  (let [{:keys [n k xs ys types matrix fxs fys]} world
+        w (width world)
+        h (height world)]
     (dotimes [i n]
       (let [xi  (aget xs i)
             yi  (aget ys i)
@@ -127,8 +175,8 @@
           (if (< j n)
             (if (== i j)
               (recur (inc j) fx fy)
-              (let [rx (wrap-delta (- (aget xs j) xi))
-                    ry (wrap-delta (- (aget ys j) yi))
+              (let [rx (wrap-delta (- (aget xs j) xi) w)
+                    ry (wrap-delta (- (aget ys j) yi) h)
                     r  (js/Math.sqrt (+ (* rx rx) (* ry ry)))]
                 (if (and (> r 0.0) (< r r-max))
                   (let [f (force-kernel (/ r r-max)
@@ -141,23 +189,27 @@
     world))
 
 (defn grid-size
-  "Cells per side for a uniform grid whose cells are at least r-max wide."
-  [r-max]
-  (int (js/Math.floor (/ 1.0 r-max))))
+  "Cells along a side of length `len` (default 1) for a uniform grid whose
+  cells are at least r-max wide."
+  ([r-max] (grid-size r-max 1.0))
+  ([r-max len] (int (js/Math.floor (/ len r-max)))))
 
-(defn- cell-coord [g x]
-  (min (dec g) (int (* x g))))
+(defn- cell-coord [g per-unit x]
+  (min (dec g) (int (* x per-unit))))
 
 (defn- build-grid!
-  "Counting-sort particles into a g×g grid. Fills :cell-of and :order and
-  returns the cell start offsets (length g²+1)."
-  [world g]
+  "Counting-sort particles into a gx×gy grid. Fills :cell-of and :order and
+  returns the cell start offsets (length gx·gy+1)."
+  [world gx gy]
   (let [{:keys [n xs ys cell-of order]} world
-        ncells (* g g)
+        px     (/ gx (width world))
+        py     (/ gy (height world))
+        ncells (* gx gy)
         starts (js/Int32Array. (inc ncells))
         filled (js/Int32Array. ncells)]
     (dotimes [i n]
-      (let [c (+ (* g (cell-coord g (aget ys i))) (cell-coord g (aget xs i)))]
+      (let [c (+ (* gx (cell-coord gy py (aget ys i)))
+                 (cell-coord gx px (aget xs i)))]
         (aset cell-of i c)
         (aset starts (inc c) (inc (aget starts (inc c))))))
     (dotimes [c ncells]
@@ -174,29 +226,32 @@
   of grid cells around each particle. Needs at least 3 cells per side."
   [world {:keys [r-max beta]}]
   (let [{:keys [n k xs ys types matrix fxs fys cell-of order]} world
-        g      (grid-size r-max)
-        starts (build-grid! world g)]
+        w      (width world)
+        h      (height world)
+        gx     (grid-size r-max w)
+        gy     (grid-size r-max h)
+        starts (build-grid! world gx gy)]
     (dotimes [i n]
       (let [xi  (aget xs i)
             yi  (aget ys i)
             row (* k (aget types i))
             c   (aget cell-of i)
-            cx  (js-mod c g)
-            cy  (quot c g)]
+            cx  (js-mod c gx)
+            cy  (quot c gx)]
         (aset fxs i 0.0)
         (aset fys i 0.0)
         (dotimes [oy 3]
           (dotimes [ox 3]
-            (let [nc  (+ (* g (js-mod (+ cy oy -1 g) g))
-                         (js-mod (+ cx ox -1 g) g))
+            (let [nc  (+ (* gx (js-mod (+ cy oy -1 gy) gy))
+                         (js-mod (+ cx ox -1 gx) gx))
                   end (aget starts (inc nc))]
               (loop [s (aget starts nc) fx (aget fxs i) fy (aget fys i)]
                 (if (< s end)
                   (let [j (aget order s)]
                     (if (== i j)
                       (recur (inc s) fx fy)
-                      (let [rx (wrap-delta (- (aget xs j) xi))
-                            ry (wrap-delta (- (aget ys j) yi))
+                      (let [rx (wrap-delta (- (aget xs j) xi) w)
+                            ry (wrap-delta (- (aget ys j) yi) h)
                             r  (js/Math.sqrt (+ (* rx rx) (* ry ry)))]
                         (if (and (> r 0.0) (< r r-max))
                           (let [f (force-kernel (/ r r-max)
@@ -211,7 +266,8 @@
 (defn compute-forces!
   "Uses the grid when the radius allows at least 3 cells per side."
   [world params]
-  (if (>= (grid-size (:r-max params)) 3)
+  (if (and (>= (grid-size (:r-max params) (width world)) 3)
+           (>= (grid-size (:r-max params) (height world)) 3))
     (compute-forces-grid! world params)
     (compute-forces-brute! world params)))
 
@@ -223,6 +279,8 @@
   [world {:keys [r-max dt friction-half-life force-factor] :as params}]
   (compute-forces! world params)
   (let [{:keys [n xs ys vxs vys fxs fys]} world
+        w        (width world)
+        h        (height world)
         friction (js/Math.pow 0.5 (/ dt friction-half-life))
         scale    (* dt r-max force-factor)]
     (dotimes [i n]
@@ -230,6 +288,6 @@
             vy (+ (* friction (aget vys i)) (* scale (aget fys i)))]
         (aset vxs i vx)
         (aset vys i vy)
-        (aset xs i (wrap-pos (+ (aget xs i) (* dt vx))))
-        (aset ys i (wrap-pos (+ (aget ys i) (* dt vy))))))
+        (aset xs i (wrap-pos (+ (aget xs i) (* dt vx)) w))
+        (aset ys i (wrap-pos (+ (aget ys i) (* dt vy)) h))))
     world))

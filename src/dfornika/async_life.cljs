@@ -17,6 +17,9 @@
   (let [{:keys [running?] rs :rules} @state/app
         world                    @state/!world]
     (when world
+      ;; keep the world the same shape as the canvas
+      (when-let [a (render/aspect)]
+        (sim/reshape! world a))
       (when running?
         (sim/step! world (rules/sim-params rs)))
       (render/draw! world rs))

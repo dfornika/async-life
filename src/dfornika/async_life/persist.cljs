@@ -8,6 +8,8 @@
 
 (def ^:private hash-prefix "#rules=")
 
+(def ^:private panel-key "async-life/panel-open")
+
 ;; ---------------------------------------------------------------------------
 ;; localStorage
 
@@ -34,6 +36,18 @@
     (.setItem js/localStorage storage-key (pr-str saved))
     (catch :default e
       (js/console.warn "Couldn't save rules" e))))
+
+(defn read-panel-open
+  "Whether the control panel was showing last time (default true)."
+  []
+  (try
+    (not= "false" (.getItem js/localStorage panel-key))
+    (catch :default _ true)))
+
+(defn write-panel-open! [open?]
+  (try
+    (.setItem js/localStorage panel-key (str (boolean open?)))
+    (catch :default _ nil)))
 
 ;; ---------------------------------------------------------------------------
 ;; URL
