@@ -16,6 +16,10 @@
   of each type with mutated copies of the fittest, so genomes drift apart
   from the matrix they started as.
 
+  With transmutation on, a particle touched by another type can turn into
+  it (`transmute!`), taking the toucher's genome. A k×k table of rates says
+  which types convert which.
+
   The state lives in typed arrays and is updated in place, so the hot loop
   stays allocation-free. This namespace has no rendering or npm deps, so
   it can be tested under node.")
@@ -149,7 +153,11 @@
       ;; fitness gathered since the last selection
       :score   (js/Float64Array. n)
       ;; [seconds since the last selection, generations so far]
-      :clock   (js/Float64Array. 2)})))
+      :clock   (js/Float64Array. 2)
+      ;; transmutation: total conversion rate from touching particles in the
+      ;; last step, and the one picked to convert this particle (-1: none)
+      :touch-w  (js/Float32Array. n)
+      :touch-by (js/Int32Array. n)})))
 
 (defn reshape!
   "Stretch the world to `aspect` (width / height), moving every particle
@@ -196,18 +204,48 @@
 ;; ---------------------------------------------------------------------------
 ;; Forces
 
+(defn- touch-table
+  "The transmutation table as a flat k×k array, or nil when it's off."
+  [k {:keys [transmutation]}]
+  (when-let [table (:table transmutation)]
+    (let [a (js/Float32Array. (* k k))]
+      (dotimes [i k]
+        (dotimes [j k]
+          (aset a (+ (* i k) j) (double (get-in table [i j] 0.0)))))
+      a)))
+
+(defn- touch-radius [{:keys [r-max transmutation]}]
+  (* r-max (:contact transmutation 0.0)))
+
+(defn- record-touch!
+  "Particle j (type tj) touches particle i (type ti). Adds the rate at which
+  j's type converts i's to i's total, and keeps j as the converter with
+  probability proportional to that rate (reservoir sampling)."
+  [touch-w touch-by tt k i ti j tj]
+  (let [rate (aget tt (+ (* k ti) tj))]
+    (when (> rate 0.0)
+      (let [total (+ (aget touch-w i) rate)]
+        (aset touch-w i total)
+        (when (< (* (rand) total) rate)
+          (aset touch-by i j))))))
+
 (defn compute-forces-brute!
   "O(n²) reference implementation. Writes un-scaled forces into :fxs/:fys
-  and neighbour counts into :nbrs/:kins."
-  [world {:keys [r-max beta]}]
-  (let [{:keys [n k xs ys types genes fxs fys nbrs kins]} world
-        w (width world)
-        h (height world)]
+  and neighbour counts into :nbrs/:kins, and transmutation touches into
+  :touch-w/:touch-by."
+  [world {:keys [r-max beta] :as params}]
+  (let [{:keys [n k xs ys types genes fxs fys nbrs kins touch-w touch-by]} world
+        w       (width world)
+        h       (height world)
+        tt      (touch-table k params)
+        touch-r (touch-radius params)]
     (dotimes [i n]
       (let [xi (aget xs i)
             yi (aget ys i)
             ti (aget types i)
             gi (* k i)]
+        (aset touch-w i 0.0)
+        (aset touch-by i -1)
         (loop [j 0 fx 0.0 fy 0.0 nb 0 kn 0]
           (if (< j n)
             (if (== i j)
@@ -218,6 +256,8 @@
                 (if (and (> r 0.0) (< r r-max))
                   (let [tj (aget types j)
                         f  (force-kernel (/ r r-max) (aget genes (+ gi tj)) beta)]
+                    (when (and tt (< r touch-r))
+                      (record-touch! touch-w touch-by tt k i ti j tj))
                     (recur (inc j) (+ fx (* (/ rx r) f)) (+ fy (* (/ ry r) f))
                            (inc nb) (if (== ti tj) (inc kn) kn)))
                   (recur (inc j) fx fy nb kn))))
@@ -263,10 +303,13 @@
 (defn compute-forces-grid!
   "Same result as `compute-forces-brute!`, but only looks at the 3×3 block
   of grid cells around each particle. Needs at least 3 cells per side."
-  [world {:keys [r-max beta]}]
-  (let [{:keys [n k xs ys types genes fxs fys nbrs kins cell-of order]} world
-        w      (width world)
-        h      (height world)
+  [world {:keys [r-max beta] :as params}]
+  (let [{:keys [n k xs ys types genes fxs fys nbrs kins touch-w touch-by
+                cell-of order]} world
+        w       (width world)
+        h       (height world)
+        tt      (touch-table k params)
+        touch-r (touch-radius params)
         gx     (grid-size r-max w)
         gy     (grid-size r-max h)
         starts (build-grid! world gx gy)]
@@ -282,6 +325,8 @@
         (aset fys i 0.0)
         (aset nbrs i 0)
         (aset kins i 0)
+        (aset touch-w i 0.0)
+        (aset touch-by i -1)
         (dotimes [oy 3]
           (dotimes [ox 3]
             (let [nc  (+ (* gx (js-mod (+ cy oy -1 gy) gy))
@@ -302,6 +347,8 @@
                         (if (and (> r 0.0) (< r r-max))
                           (let [tj (aget types j)
                                 f  (force-kernel (/ r r-max) (aget genes (+ gi tj)) beta)]
+                            (when (and tt (< r touch-r))
+                              (record-touch! touch-w touch-by tt k i ti j tj))
                             (recur (inc s) (+ fx (* (/ rx r) f)) (+ fy (* (/ ry r) f))
                                    (inc nb) (if (== ti tj) (inc kn) kn)))
                           (recur (inc s) fx fy nb kn)))))
@@ -409,12 +456,55 @@
           (range k))))
 
 ;; ---------------------------------------------------------------------------
+;; Transmutation
+
+(defn transmute!
+  "Convert touched particles. Particle i, touched with total rate W this
+  step, converts with probability 1 - e^(-rate·W·dt) into the type of the
+  particle `compute-forces!` picked, and takes that particle's genome.
+  Decided from the types at the start of the step, so a chain of
+  conversions doesn't ripple through in one step. Returns how many
+  converted."
+  [world {:keys [dt]} {:keys [rate]}]
+  (let [{:keys [n k types genes touch-w touch-by]} world]
+    ;; 1. decide, from this step's types
+    (dotimes [i n]
+      (let [total (aget touch-w i)]
+        (when-not (and (> total 0.0)
+                       (>= (aget touch-by i) 0)
+                       (< (rand) (- 1.0 (js/Math.exp (- (* rate total dt))))))
+          (aset touch-by i -1))))
+    ;; 2. apply. Skip a particle whose converter is itself converting, so
+    ;; its new genome always matches the type it copies.
+    (loop [i 0 converted 0]
+      (if (< i n)
+        (let [j (aget touch-by i)]
+          (if (and (>= j 0) (neg? (aget touch-by j)))
+            (do (aset types i (aget types j))
+                (dotimes [c k]
+                  (aset genes (+ (* k i) c) (aget genes (+ (* k j) c))))
+                (recur (inc i) (inc converted)))
+            (recur (inc i) converted)))
+        converted))))
+
+(defn type-counts
+  "How many particles of each type, as a vector."
+  [world]
+  (let [{:keys [n k types]} world
+        counts (js/Int32Array. k)]
+    (dotimes [i n]
+      (let [t (aget types i)]
+        (aset counts t (inc (aget counts t)))))
+    (vec (array-seq counts))))
+
+;; ---------------------------------------------------------------------------
 ;; Integration
 
 (defn step!
   "Advance the world by one time step, in place. With an :evolution map in
-  `params`, also runs `evolve!`."
-  [world {:keys [r-max dt friction-half-life force-factor evolution] :as params}]
+  `params`, also runs `evolve!`; with a :transmutation map, `transmute!`."
+  [world {:keys [r-max dt friction-half-life force-factor evolution transmutation]
+          :as params}]
   (compute-forces! world params)
   (let [{:keys [n xs ys vxs vys fxs fys]} world
         w        (width world)
@@ -428,6 +518,8 @@
         (aset vys i vy)
         (aset xs i (wrap-pos (+ (aget xs i) (* dt vx)) w))
         (aset ys i (wrap-pos (+ (aget ys i) (* dt vy)) h))))
+    (when transmutation
+      (transmute! world params transmutation))
     (when evolution
       (evolve! world params evolution))
     world))

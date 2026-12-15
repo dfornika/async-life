@@ -200,6 +200,95 @@
    [evolved-matrix]])
 
 ;; ---------------------------------------------------------------------------
+;; Transmutation tab
+
+(defn population
+  "A bar of how many particles each colour has."
+  []
+  (let [colors (:colors (state/current-rules))
+        counts (:counts @state/stats)
+        total  (reduce + counts)]
+    (if (and (pos? total) (= (count colors) (count counts)))
+      (into [:div.population]
+            (map (fn [c n]
+                   [:div {:style {:flex-grow  n
+                                  :background c}
+                          :title (str n " particles")}])
+                 colors counts))
+      [:div.population])))
+
+(defn transmutation-settings []
+  (let [on? (some? (rules/transmutation (state/current-rules)))]
+    [:section
+     [:h2 "Transmutation"]
+     [:p.hint
+      "When two colours touch, one can turn into the other, taking the "
+      "toucher's genome with it. The table says which colours convert which."]
+     [:div.toolbar
+      [:button {:class    (when on? "active")
+                :on-click #(state/set-transmutation! (not on?))}
+       (if on? "Transmutation on" "Turn on transmutation")]]
+     (when on?
+       [:<>
+        [slider {:label "Rate" :path [:layers :transmutation :rate]
+                 :min 0 :max 10 :step 0.1 :fmt (fmt-fixed 1)}]
+        [slider {:label "Touching within" :path [:layers :transmutation :contact]
+                 :min 0.1 :max 1 :step 0.05
+                 :fmt #(str (js/Math.round (* 100 %)) "% of reach")}]
+        [:h2 "Colours now"]
+        [population]])]))
+
+(defn- table-style [v]
+  {:background (str "rgba(124, 156, 255, " v ")")})
+
+(defn transmutation-table []
+  (let [{:keys [colors] :as rs} (state/current-rules)
+        table  (:table (rules/transmutation rs))
+        k      (count colors)
+        swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
+                                             :color      (nth colors i)}}])]
+    (when (and table (= k (count table)))
+      [:section
+       [:h2 "Conversion table"]
+       (into [:div.presets]
+             (for [[id label title] rules/table-patterns]
+               [:button {:title title :on-click #(state/fill-table! id)} label]))
+       (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
+              [:div.corner]]
+             (concat
+              (map swatch (range k))
+              (mapcat
+               (fn [i]
+                 (cons
+                  (swatch i)
+                  (for [j (range k)
+                        :let [v (get-in table [i j])]]
+                    (if (= i j)
+                      [:div.cell.readonly.self]
+                      [:button.cell
+                       {:style           (table-style v)
+                        :title           (str "How fast this row's colour turns into "
+                                              "this column's when touched by it: "
+                                              (.toFixed v 2))
+                        :on-click        (fn [e]
+                                           (if (.-shiftKey e)
+                                             (state/zero-table-cell! i j)
+                                             (state/nudge-table-cell! i j 0.25)))
+                        :on-context-menu (fn [e]
+                                           (.preventDefault e)
+                                           (state/nudge-table-cell! i j -0.25))}
+                       (if (zero? v) "" (.toFixed v 2))]))))
+               (range k))))
+       [:p.hint
+        "Row: the colour that changes. Column: what touches it and what it "
+        "becomes. Click +, right-click −, shift-click 0."]])))
+
+(defn transmutation-tab []
+  [:<>
+   [transmutation-settings]
+   [transmutation-table]])
+
+;; ---------------------------------------------------------------------------
 ;; Rules (EDN) tab
 
 (defn- apply-shortcut? [^js e]
@@ -308,7 +397,8 @@
 (defn tabs []
   (let [tab (:tab @state/app)]
     (into [:div.tabs]
-          (for [[id label] [[:controls "Controls"] [:evolution "Evolution"] [:edn "Rules (EDN)"]]]
+          (for [[id label] [[:controls "Controls"] [:evolution "Evolution"]
+                             [:transmutation "Transmutation"] [:edn "Rules (EDN)"]]]
             [:button {:class    (when (= id tab) "active")
                       :on-click #(state/set-tab! id)}
              label]))))
@@ -339,6 +429,7 @@
    (case (:tab @state/app)
      :edn       [edn-tab]
      :evolution [evolution-tab]
+     :transmutation [transmutation-tab]
      [controls-tab])])
 
 (defn show-panel-button []

@@ -29,7 +29,9 @@
              ;; what evolution has done so far, for the Evolution tab
              :evolution (when (and world (rules/evolution rs))
                           {:generation (sim/generation world)
-                           :mean       (sim/mean-genomes world)})))))
+                           :mean       (sim/mean-genomes world)})
+             ;; particles per colour, which transmutation changes
+             :counts (when world (sim/type-counts world))))))
 
 (defn mount! []
   (rdomc/render @root [ui/app]))

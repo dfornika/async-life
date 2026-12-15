@@ -77,6 +77,49 @@
         (is (= :crowd (get-in on [:layers :evolution :fitness])))
         (is (nil? (rules/evolution (rules/with-evolution on false))))))))
 
+(deftest transmutation-layer
+  (let [base (rules/generate :random 3)]
+    (testing "off unless present"
+      (is (nil? (:transmutation (rules/sim-params base)))))
+    (testing "an empty map turns it on with defaults and a cycle table"
+      (let [{:keys [rules errors warnings]} (rules/validate (assoc base :layers {:transmutation {}}))]
+        (is (empty? errors))
+        (is (empty? warnings))
+        (is (= {:rate 2.0 :contact 0.5 :table [[0.0 1.0 0.0] [0.0 0.0 1.0] [1.0 0.0 0.0]]}
+               (rules/transmutation rules)))))
+    (testing "the table has to fit the colours and stay in 0..1"
+      (is (some #(str/includes? % "should be 3×3")
+                (:errors (rules/validate (assoc base :layers {:transmutation {:table [[0 1] [1 0]]}})))))
+      (is (some #(str/includes? % "row 0 column 1")
+                (:errors (rules/validate (assoc base :layers {:transmutation {:table [[0 2 0] [0 0 1] [1 0 0]]}})))))
+      (is (some #(str/includes? % ":rate should be")
+                (:errors (rules/validate (assoc base :layers {:transmutation {:rate -1}}))))))
+    (testing "patterns"
+      (doseq [[p _] rules/table-patterns
+              k [2 5 8]]
+        (let [t (rules/transmutation-table p k)]
+          (is (= k (count t)))
+          (is (every? #(= k (count %)) t))
+          (is (every? zero? (map #(get-in t [% %]) (range k))) "diagonal is 0")
+          (is (every? #(<= 0 % 1) (flatten t)))))
+      (is (= [[0.0 0.0 1.0] [1.0 0.0 0.0] [0.0 1.0 0.0]] (rules/transmutation-table :reverse 3))))
+    (testing "on, off, and changing the colour count resizes the table"
+      (let [on (rules/with-transmutation base true)]
+        (is (= 3 (count (:table (rules/transmutation on)))))
+        (is (nil? (rules/transmutation (rules/with-transmutation on false))))
+        (is (= 5 (count (:table (rules/transmutation (rules/with-color-count on :random 5))))))
+        (is (empty? (:errors (rules/validate (rules/with-color-count on :random 5)))))))
+    (testing "formatted EDN round-trips, with the table one row per line"
+      (let [r      (-> (rules/generate :snakes 4)
+                       (rules/with-evolution true)
+                       (rules/with-transmutation true)
+                       (assoc-in [:layers :transmutation :table 0 2] 0.5))
+            text   (rules/format-edn r)
+            parsed (rules/parse text)]
+        (is (valid? parsed) text)
+        (is (= r (:rules parsed)) text)
+        (is (str/includes? text ":table [[ 0.00  1.00  0.50  0.00]\n") text)))))
+
 (deftest parse-reports-bad-edn
   (is (some #(str/includes? % "Couldn't read") (:errors (rules/parse "{:colors ["))))
   (is (not (valid? (rules/parse "")))))

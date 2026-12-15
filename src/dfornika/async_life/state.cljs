@@ -84,6 +84,28 @@
   [on?]
   (swap! app update :rules rules/with-evolution on?))
 
+(defn set-transmutation!
+  "Turn the transmutation layer on (default settings, cycle table) or off."
+  [on?]
+  (swap! app update :rules rules/with-transmutation on?))
+
+(defn fill-table!
+  "Replace the transmutation table with one of `rules/table-patterns`."
+  [pattern]
+  (swap! app (fn [s]
+               (assoc-in s [:rules :layers :transmutation :table]
+                         (rules/transmutation-table pattern (rules/color-count (:rules s)))))))
+
+(defn nudge-table-cell!
+  "Add `delta` to how fast type i turns into type j, within 0..1."
+  [i j delta]
+  (when (not= i j)
+    (swap! app update-in [:rules :layers :transmutation :table i j]
+           (fn [v] (-> (rules/round-to (+ v delta) 0.05) (max 0.0) (min 1.0))))))
+
+(defn zero-table-cell! [i j]
+  (swap! app assoc-in [:rules :layers :transmutation :table i j] 0.0))
+
 (defn keep-evolved!
   "Make the population's average genomes the new matrix. Every particle
   then starts again from that, so evolution carries on from there."
