@@ -32,7 +32,13 @@ Live: https://dfornika.github.io/async-life/
   Transmutation tabs turn on and tune those layers. The panel hides with
   its Hide button or the H key, and the canvas then fills the window.
   Drag the panel's left edge to resize it (double-click to reset); the
-  width is kept for next time. A Speed slider under the toolbar runs the
+  width is kept for next time.
+- **Sound** (`sound.cljs`, `audio.cljs`): off by default; turn it on
+  under Look on the Controls tab, or with M. Each colour hums a soft tone
+  on a pentatonic scale, louder the larger its share and silent once it
+  dies out, panned to where its particles are. A low drone gets brighter
+  as the particles speed up, and a colour that gains particles rings a
+  quiet chime. Plain Web Audio, no library; it costs nothing while off. A Speed slider under the toolbar runs the
   simulation from stopped to 4× (below 1× each step is shorter, above it
   more steps run per frame).
 - **Zoom and pan** (`view.cljs`): scroll on the canvas to zoom toward the
