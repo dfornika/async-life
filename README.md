@@ -42,7 +42,7 @@ The editor config in `.dir-locals.el` points CIDER at the shadow-cljs
 ## Deploy
 
 `.github/workflows/build-and-deploy.yml` runs the tests and a release
-build on every push and pull request, and deploys `public/` to GitHub
+build on every push to any branch, and deploys `public/` to GitHub
 Pages on pushes to `main`. In the repository settings, Pages needs its
 source set to **GitHub Actions**.
 
