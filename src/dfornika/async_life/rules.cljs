@@ -8,8 +8,8 @@
        :matrix  [[1.0 0.2 0.0] ...]          ; row i: how type i reacts to type j
        :physics {:reach 0.1                   ; interaction radius, fraction of the world
                  :inner 0.3                   ; where universal repulsion ends, fraction of reach
-                 :force 10.0
-                 :friction 0.04               ; seconds for velocity to halve
+                 :force 5.0
+                 :friction 0.025              ; seconds for velocity to halve
                  :dt 0.02}
        :world   {:particles 1500}
        :look    {:trail 0.6 :glow 12}
@@ -20,6 +20,7 @@
                  :transmutation
                  {:rate 2.0                    ; conversions per second per touch, at 1.0
                   :contact 0.5                 ; how close counts as touching, fraction of reach
+                  :spontaneous 0.0             ; chance per second of switching colour unprompted
                   :table [[0 1 0] ...]}}}      ; row i: how fast type i turns into type j
                                                ; when touched by it, 0 to 1
 
@@ -39,7 +40,7 @@
 
 (def defaults
   {:name    "Untitled"
-   :physics {:reach 0.1 :inner 0.3 :force 10.0 :friction 0.04 :dt 0.02}
+   :physics {:reach 0.1 :inner 0.3 :force 5.0 :friction 0.025 :dt 0.02}
    :world   {:particles 1500}
    :look    {:trail 0.6 :glow 12}
    :layers  {}})
@@ -74,11 +75,12 @@
 
 (def fitness-ids (set (map first sim/fitness-kinds)))
 
-(def transmutation-defaults {:rate 2.0 :contact 0.5})
+(def transmutation-defaults {:rate 2.0 :contact 0.5 :spontaneous 0.0})
 
 (def transmutation-limits
-  {:rate    [0.0 20.0]
-   :contact [0.05 1.0]})
+  {:rate        [0.0 20.0]
+   :contact     [0.05 1.0]
+   :spontaneous [0.0 1.0]})
 
 (def table-patterns
   "Ways to fill the transmutation table, in the order the UI shows them."
@@ -369,7 +371,7 @@
 
                           (and (= k :transmutation) (map? v) (vector? (:table v))
                                (every? #(and (vector? %) (every? number? %)) (:table v)))
-                          (str (let [head (fmt-map (dissoc v :table) [:rate :contact])]
+                          (str (let [head (fmt-map (dissoc v :table) [:rate :contact :spontaneous])]
                                  ;; drop the closing brace; :table follows
                                  (subs head 0 (dec (count head))))
                                "\n           :table ["

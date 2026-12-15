@@ -164,8 +164,8 @@
 
 (defn draw!
   "Copy positions from the world onto the sprites, styled by the rule map's
-  :colors and :look."
-  [world {:keys [colors look]}]
+  :colors and :look, through `view` (see `dfornika.async-life.view`)."
+  [world {:keys [colors look]} {:keys [zoom cx cy]}]
   (let [state         @!pixi
         ^js app       (:app state)
         ^js container (:container state)
@@ -182,12 +182,19 @@
             h              (.-height screen)
             ^js background (.. app -renderer -background)
             particles      (.-particleChildren container)
+            ww             (sim/width world)
+            wh             (sim/height world)
             ;; pixels per world unit, across and down (equal unless the
             ;; window is more extreme than the world's aspect limits)
-            sx             (/ w (sim/width world))
-            sy             (/ h (sim/height world))
-            ;; glow is in pixels on an 800px-wide square world
-            scale          (/ (* glow (/ (min sx sy) 800.0)) 64.0)]
+            sx             (/ w ww)
+            sy             (/ h wh)
+            ;; glow is in pixels on an 800px-wide square world, and grows
+            ;; with the zoom
+            scale          (/ (* glow zoom (/ (min sx sy) 800.0)) 64.0)
+            zw             (* w zoom)
+            zh             (* h zoom)
+            half-w         (* 0.5 w)
+            half-h         (* 0.5 h)]
         ;; Trails: instead of clearing, paint a translucent rectangle over
         ;; the previous frame.
         (if (pos? trail)
@@ -197,9 +204,13 @@
               (.set (.-scale fade) w h))
           (do (set! (.-clearBeforeRender background) true)
               (set! (.-visible fade) false)))
+        ;; px = W·(1/2 + zoom·offset(x/ww − cx)), with offset the shortest
+        ;; wrapped difference, inlined from view/to-screen
         (dotimes [i n]
-          (let [^js p (aget particles i)]
-            (set! (.-x p) (* sx (aget xs i)))
-            (set! (.-y p) (* sy (aget ys i)))
+          (let [^js p (aget particles i)
+                dx    (- (/ (aget xs i) ww) cx)
+                dy    (- (/ (aget ys i) wh) cy)]
+            (set! (.-x p) (+ half-w (* zw (- dx (js/Math.round dx)))))
+            (set! (.-y p) (+ half-h (* zh (- dy (js/Math.round dy)))))
             (set! (.-scaleX p) scale)
             (set! (.-scaleY p) scale)))))))

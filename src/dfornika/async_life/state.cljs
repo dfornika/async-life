@@ -6,10 +6,14 @@
   (:require [reagent.core :as r]
             [dfornika.async-life.persist :as persist]
             [dfornika.async-life.rules :as rules]
-            [dfornika.async-life.sim :as sim]))
+            [dfornika.async-life.sim :as sim]
+            [dfornika.async-life.view :as view]))
 
 (defonce app
   (r/atom {:running?  true
+           ;; simulation speed: 1 is normal, below 1 is slow motion (smaller
+           ;; time steps), above 1 runs extra steps per frame, 0 holds still
+           :speed     1.0
            ;; false hides the control panel so the canvas fills the window
            :panel-open? true
            :tab       :controls
@@ -26,6 +30,12 @@
 (defonce !world (atom nil))
 
 (defonce stats (r/atom {:fps 0}))
+
+;; zoom and pan; kept apart from `app` because it changes on every mouse move
+(defonce !view (r/atom view/default-view))
+
+(defn reset-view! []
+  (reset! !view view/default-view))
 
 (defn current-rules [] (:rules @app))
 
@@ -117,6 +127,11 @@
 
 ;; ---------------------------------------------------------------------------
 ;; UI state
+
+(def max-speed 4.0)
+
+(defn set-speed! [v]
+  (swap! app assoc :speed (-> v (max 0.0) (min max-speed))))
 
 (defn toggle-running! []
   (swap! app update :running? not))

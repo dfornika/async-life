@@ -42,6 +42,29 @@ html, body {
 
 .stage canvas { display: block; }
 
+.stage { cursor: grab; touch-action: none; }
+.stage.dragging { cursor: grabbing; }
+
+/* Shown over the canvas while zoomed or panned. */
+.reset-view {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  background: rgba(14, 15, 24, 0.7);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed { display: flex; align-items: flex-end; gap: 8px; }
+.speed .control { flex: 1; margin-bottom: 0; }
+.speed button.link {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  padding: 2px 4px;
+}
+.speed button.link:disabled { color: var(--muted); }
+
 /* Shown over the canvas while the panel is hidden. */
 .show-panel {
   position: absolute;
