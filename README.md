@@ -39,7 +39,7 @@ Live: https://dfornika.github.io/async-life/
   Drag the panel's left edge to resize it (double-click to reset); the
   width is kept for next time.
 - **Sound** (`sound.cljs`, `audio.cljs`): off by default; turn it on
-  under Look on the Controls tab, or with M. A soft, randomised sequencer:
+  under Look and sound on the World tab, or with M. A soft, randomised sequencer:
   each particle that changes colour (transmutation or a spontaneous
   switch) queues a note in that colour's pitch on a pentatonic scale and
   its own timbre, and a slow pulse plays a few of them, panned to where
