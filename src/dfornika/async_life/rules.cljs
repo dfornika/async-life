@@ -21,18 +21,21 @@
                  {:rate 2.0                    ; conversions per second per touch, at 1.0
                   :contact 0.5                 ; how close counts as touching, fraction of reach
                   :spontaneous 0.0             ; chance per second of switching colour unprompted
-                  :table [[0 1 0] ...]}}}      ; row i: how fast type i turns into type j
+                  :table [[0 1 0] ...]}       ; row i: how fast type i turns into type j
                                                ; when touched by it, 0 to 1
+                 :script {:every 0.1          ; seconds between calls
+                          :code \"(fn [...] ...)\"}}} ; see dfornika.async-life.script
 
   `:layers` holds optional dynamic rules, one key per layer. A layer is on
-  when its key is present. `:evolution` and `:transmutation` are
-  implemented; other planned layers (`:drift`, `:energy`) are kept in the
+  when its key is present. `:evolution`, `:transmutation` and `:script`
+  are implemented; other planned layers (`:drift`, `:energy`) are kept in the
   map but have no effect yet, and the editor says so.
 
   Everything here is pure, so it's tested under node."
   (:require [cljs.reader :as reader]
             [clojure.string :as str]
             [dfornika.async-life.palette :as palette]
+            [dfornika.async-life.script :as script]
             [dfornika.async-life.sim :as sim]))
 
 ;; ---------------------------------------------------------------------------
@@ -61,7 +64,7 @@
 
 (def known-layers
   "Dynamic layers that are implemented."
-  #{:evolution :transmutation})
+  #{:evolution :transmutation :script})
 
 (def planned-layers #{:drift :energy})
 
@@ -172,6 +175,19 @@
                      (assoc :table (transmutation-table :cycle k))))))
     (update rules :layers dissoc :transmutation)))
 
+(defn script-layer
+  "The script layer's settings, or nil when it's off."
+  [rules]
+  (get-in rules [:layers :script]))
+
+(defn with-script
+  "Turn the script layer on (keeping any code it had, else the first
+  example) or off."
+  [rules on?]
+  (if on?
+    (update-in rules [:layers :script] #(merge script/defaults %))
+    (update rules :layers dissoc :script)))
+
 (defn with-evolution
   "Turn the evolution layer on (with default settings) or off."
   [rules on?]
@@ -275,10 +291,27 @@
            (str ":layers :transmutation :table row " i " column " j
                 " should be a number from 0 to 1, not " (pr-str v))))))))
 
+(defn- check-script [sc]
+  (cond
+    (nil? sc) []
+    (not (map? sc)) [":layers :script should be a map, like {:every 0.1 :code \"(fn ...)\"}"]
+    :else
+    (concat
+     (when-not (number-in? (:every sc) script/every-limits)
+       [(str ":layers :script :every should be a number from "
+             (first script/every-limits) " to " (second script/every-limits)
+             (when (some? (:every sc)) (str ", not " (pr-str (:every sc)))))])
+     (cond
+       (not (string? (:code sc)))
+       [":layers :script :code should be a string holding a function"]
+       (> (count (:code sc)) script/max-code-length)
+       [(str ":layers :script :code is longer than " script/max-code-length " characters")]))))
+
 (defn- check-layers [{:keys [layers colors]}]
   (if (map? layers)
     (concat (check-evolution (:evolution layers))
-            (check-transmutation (:transmutation layers) (count colors)))
+            (check-transmutation (:transmutation layers) (count colors))
+            (check-script (:script layers)))
     [":layers should be a map"]))
 
 (defn- fill-layers
@@ -288,6 +321,9 @@
   (cond-> rules
     (map? (get-in rules [:layers :evolution]))
     (update-in [:layers :evolution] #(merge evolution-defaults %))
+
+    (map? (get-in rules [:layers :script]))
+    (update-in [:layers :script] #(merge script/defaults %))
 
     (and (map? (get-in rules [:layers :transmutation]))
          (vector? (:colors rules)))
@@ -360,6 +396,12 @@
                                 ks))
          "}")))
 
+(defn- literal-string
+  "A string literal that keeps its line breaks, so code reads as code in
+  the editor. EDN allows raw newlines inside strings."
+  [s]
+  (str "\"" (-> s (str/replace "\\" "\\\\") (str/replace "\"" "\\\"")) "\""))
+
 (defn- format-layers [layers]
   (str "{"
        (str/join "\n          "
@@ -379,6 +421,11 @@
                                          (map #(str "[" (str/join " " (map fmt-cell %)) "]")
                                               (:table v)))
                                "]}")
+
+                          (and (= k :script) (map? v) (string? (:code v)))
+                          (str (let [head (fmt-map (dissoc v :code) [:every])]
+                                 (subs head 0 (dec (count head))))
+                               "\n           :code " (literal-string (:code v)) "}")
 
                           :else (pr-str v)))))
        "}"))

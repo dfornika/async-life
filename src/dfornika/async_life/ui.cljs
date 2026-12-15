@@ -3,6 +3,8 @@
             [dfornika.async-life.persist :as persist]
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
+            [dfornika.async-life.script :as script]
+            [dfornika.async-life.script-runtime :as script-rt]
             [dfornika.async-life.sim :as sim]
             [dfornika.async-life.brush :as brush]
             [dfornika.async-life.history :as history]
@@ -525,10 +527,150 @@
    [transmutation-table]])
 
 ;; ---------------------------------------------------------------------------
-;; Rules (EDN) tab
+;; Script tab
 
 (defn- apply-shortcut? [^js e]
   (and (= "Enter" (.-key e)) (or (.-metaKey e) (.-ctrlKey e))))
+
+(defn- script-status-line []
+  (let [{:keys [status message]} @script-rt/!status
+        t (get-in @state/stats [:script :t])]
+    [:span.edn-status {:class (when (= status :error) "error")}
+     (case status
+       :loading "Loading the interpreter…"
+       :running (str "Running" (when t (str ", t = " (.toFixed t 1) " s")) ".")
+       :error   message
+       "Off.")]))
+
+(defn script-editor
+  "The code of the script, with its own draft so typing doesn't restart it."
+  []
+  (let [!draft (r/atom nil)]
+    (fn []
+      (let [rs     (state/current-rules)
+            layer  (rules/script-layer rs)
+            on?    (some? layer)
+            code   (:code layer)
+            text   (or @!draft code "")
+            dirty? (and (some? @!draft) (not= @!draft code))
+            apply! (fn []
+                     (when dirty?
+                       (state/set-script-code! @!draft))
+                     (reset! !draft nil))
+            {:keys [warnings]} @script-rt/!status]
+        [:section.wide
+         [:h2 "Rules as ClojureScript"]
+         [:p.hint
+          "A function, run every so often (not for every particle), that "
+          "gets the time and how many particles each colour has, and returns "
+          "changes to the rules: a new matrix, transmutation settings or "
+          "physics. Try an example, then make it your own."]
+         [:div.toolbar
+          [:button {:class    (when on? "active")
+                    :on-click #(do (reset! !draft nil) (state/set-script! (not on?)))}
+           (if on? "Script on" "Turn on script")]
+          (when on?
+            [:button {:on-click script-rt/restart!
+                      :title    "Run it again from t = 0"}
+             "Restart"])]
+         (when on?
+           [:<>
+            (into [:div.presets]
+                  (for [[id label] script/presets]
+                    [:button {:class    (when (= code (script/preset-code id)) "active")
+                              :on-click #(do (reset! !draft nil)
+                                             (state/set-script-code! (script/preset-code id)))}
+                     label]))
+            [:textarea.edn.code {:value         text
+                                 :spell-check   false
+                                 :auto-complete "off"
+                                 :rows          14
+                                 :on-change     #(reset! !draft (.. % -target -value))
+                                 :on-key-down   (fn [e]
+                                                  (when (apply-shortcut? e)
+                                                    (.preventDefault e)
+                                                    (apply!)))}]
+            [:div.edn-actions
+             [:button.primary {:disabled (not dirty?) :on-click apply!} "Run"]
+             [:button {:disabled (not dirty?) :on-click #(reset! !draft nil)} "Revert"]
+             (if dirty?
+               [:span.edn-status "Edited: run it with ⌘/Ctrl+Enter."]
+               [script-status-line])]
+            (when (seq warnings)
+              (into [:ul.problems] (for [msg warnings] [:li.warning msg])))
+            [slider {:label "Runs every" :path [:layers :script :every]
+                     :min 0.02 :max 2 :step 0.02
+                     :fmt #(str (.toFixed % 2) " s")}]])]))))
+
+(defn script-matrix
+  "The matrix the script has set, next to the rule map's own."
+  []
+  (let [{:keys [colors matrix]} (state/current-rules)
+        live (get-in @state/stats [:script :matrix])
+        k    (count colors)
+        swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
+                                             :color      (nth colors i)}}])]
+    [:section
+     [:h2 "Matrix now"]
+     (if-not (and live (= k (count live)))
+       [:p.hint "While a script runs, the matrix it's using shows here."]
+       [:<>
+        (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
+               [:div.corner]]
+              (concat
+               (map swatch (range k))
+               (mapcat
+                (fn [i]
+                  (cons
+                   (swatch i)
+                   (for [j (range k)
+                         :let [v    (get-in live [i j])
+                               base (get-in matrix [i j])]]
+                     [:div.cell.readonly
+                      {:style (merge (cell-style v) (change-style (- v base)))
+                       :title (str "Matrix " (.toFixed base 2) ", script " (.toFixed v 2))}
+                      (.toFixed v 1)])))
+                (range k))))
+        [:p.hint "A white outline means the script moved it away from the matrix."]])]))
+
+(defn script-help []
+  [:section
+   [:h2 "What the function gets"]
+   [:details
+    [:summary "Inputs, outputs and helpers"]
+    [:pre.help
+     "Gets a map:
+  :t       seconds since the script started
+  :dt      seconds since its last call
+  :k       number of colours
+  :base    the matrix (rows of numbers)
+  :table   transmutation table, or nil
+  :counts  particles per colour
+  :shares  the same as fractions
+  :total   all particles
+  :state   what it returned as :state last time
+
+Returns a map, every key optional:
+  :matrix      k×k, -1 to 1
+  :table       k×k, 0 to 1
+  :rate :spontaneous
+  :physics     {:force :friction :reach :inner}
+  :state       anything, handed back next call
+
+Helpers: sin cos tan abs sqrt exp log pow
+  floor ceil round pi tau
+  (clamp x lo hi) (lerp a b f) (wave t period)
+  (mat k (fn [i j] ...)) (mmap f m)
+  (blend m1 m2 f) (shift m n)"]]])
+
+(defn script-tab []
+  [:<>
+   [script-editor]
+   [script-matrix]
+   [script-help]])
+
+;; ---------------------------------------------------------------------------
+;; Rules (EDN) tab
 
 (defn edn-editor []
   (let [{:keys [editor] rs :rules} @state/app
@@ -647,7 +789,8 @@
   (let [tab (:tab @state/app)]
     (into [:div.tabs]
           (for [[id label] [[:controls "Controls"] [:evolution "Evolution"]
-                             [:transmutation "Transmutation"] [:edn "Rules (EDN)"]]]
+                             [:transmutation "Transmutation"] [:script "Script"]
+                             [:edn "Rules (EDN)"]]]
             [:button {:class    (when (= id tab) "active")
                       :on-click #(state/set-tab! id)}
              label]))))
@@ -679,6 +822,7 @@
      :edn       [edn-tab]
      :evolution [evolution-tab]
      :transmutation [transmutation-tab]
+     :script    [script-tab]
      [controls-tab])])
 
 (defn show-panel-button []

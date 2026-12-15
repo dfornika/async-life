@@ -111,6 +111,14 @@
   [on?]
   (swap! app update :rules rules/with-evolution on?))
 
+(defn set-script!
+  "Turn the script layer on or off."
+  [on?]
+  (swap! app update :rules rules/with-script on?))
+
+(defn set-script-code! [code]
+  (swap! app assoc-in [:rules :layers :script :code] code))
+
 (defn set-transmutation!
   "Turn the transmutation layer on (default settings, cycle table) or off."
   [on?]
