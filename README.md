@@ -9,7 +9,8 @@ Live: https://dfornika.github.io/async-life/
 ## How it works
 
 - **Physics** (`src/dfornika/async_life/sim.cljs`): particles live on a
-  wrap-around unit square. Within a radius `r-max`, everything repels up
+  wrap-around rectangle of area 1 that takes the canvas's shape, so the
+  same rules behave the same in any window. Within a radius `r-max`, everything repels up
   close; further out, a triangular force pulls or pushes according to the
   attraction matrix. A uniform grid keeps neighbour lookups cheap. State is
   kept in typed arrays and updated in place.
@@ -24,7 +25,8 @@ Live: https://dfornika.github.io/async-life/
   The Controls tab has rule generators, a clickable attraction-matrix
   editor and sliders. The Rules (EDN) tab has a live editor for the whole
   rule map, saved rule sets (kept in the browser), share links and
-  .edn files.
+  .edn files. The panel hides with its Hide button or the H key, and the
+  canvas then fills the window.
 
 ## The rule map
 

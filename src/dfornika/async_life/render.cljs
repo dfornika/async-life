@@ -5,15 +5,18 @@
 
   The Pixi app is created once and kept across hot reloads. React only
   supplies a host element; the canvas is moved into whichever host is
-  mounted."
+  mounted, and follows that element's size (not just the window's), so
+  hiding the panel lets the canvas grow."
   (:require ["pixi.js" :as pixi]
-            [dfornika.async-life.palette :as palette]))
+            [dfornika.async-life.palette :as palette]
+            [dfornika.async-life.sim :as sim]))
 
 (def background-color 0x05050a)
 
 ;; {:app :container :fade :texture :world}
 (defonce !pixi (atom nil))
 (defonce !host (atom nil))
+(defonce !observer (atom nil))
 
 (defn- glow-texture
   "A soft white dot on a transparent background. Tinted per particle."
@@ -33,11 +36,28 @@
     (.fillRect ctx 0 0 size size)
     (.from pixi/Texture canvas)))
 
+(defn- resize-now! []
+  (when-let [^js app (:app @!pixi)]
+    (when (.-resize app)
+      (.resize app))))
+
+(defn- watch-host!
+  "Pixi's resizeTo only listens for window resizes. Watch the host element
+  too, so the canvas follows layout changes like hiding the panel."
+  [^js host]
+  (some-> ^js @!observer (.disconnect))
+  (reset! !observer nil)
+  (when (and host (exists? js/ResizeObserver))
+    (let [^js obs (js/ResizeObserver. (fn [_] (resize-now!)))]
+      (.observe obs host)
+      (reset! !observer obs))))
+
 (defn- show-in-host! []
   (when-let [^js app (:app @!pixi)]
     (when-let [^js host @!host]
       (.appendChild host (.-canvas app))
-      (set! (.-resizeTo app) host))))
+      (set! (.-resizeTo app) host)
+      (watch-host! host))))
 
 (defn attach!
   "Called by the React stage component when its element mounts."
@@ -49,6 +69,7 @@
   "Called by the React stage component when its element unmounts."
   []
   (reset! !host nil)
+  (watch-host! nil)
   (when-let [^js app (:app @!pixi)]
     (set! (.-resizeTo app) nil)
     (.remove (.-canvas app))))
@@ -89,6 +110,16 @@
                (.add (.-ticker app) (fn [ticker] (on-tick ticker)))
                (show-in-host!))))))))
 
+(defn aspect
+  "Width / height of the canvas, or nil before it has a size."
+  []
+  (when-let [^js app (:app @!pixi)]
+    (let [^js screen (.-screen app)
+          w          (.-width screen)
+          h          (.-height screen)]
+      (when (and (pos? w) (pos? h))
+        (/ w h)))))
+
 (defn- rebuild-particles!
   "Replace every sprite after the world was respawned or the colours changed."
   [world colors]
@@ -124,7 +155,12 @@
             h              (.-height screen)
             ^js background (.. app -renderer -background)
             particles      (.-particleChildren container)
-            scale          (/ (* glow (/ (min w h) 800.0)) 64.0)]
+            ;; pixels per world unit, across and down (equal unless the
+            ;; window is more extreme than the world's aspect limits)
+            sx             (/ w (sim/width world))
+            sy             (/ h (sim/height world))
+            ;; glow is in pixels on an 800px-wide square world
+            scale          (/ (* glow (/ (min sx sy) 800.0)) 64.0)]
         ;; Trails: instead of clearing, paint a translucent rectangle over
         ;; the previous frame.
         (if (pos? trail)
@@ -136,7 +172,7 @@
               (set! (.-visible fade) false)))
         (dotimes [i n]
           (let [^js p (aget particles i)]
-            (set! (.-x p) (* w (aget xs i)))
-            (set! (.-y p) (* h (aget ys i)))
+            (set! (.-x p) (* sx (aget xs i)))
+            (set! (.-y p) (* sy (aget ys i)))
             (set! (.-scaleX p) scale)
             (set! (.-scaleY p) scale)))))))

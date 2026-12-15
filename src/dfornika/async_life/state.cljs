@@ -10,6 +10,8 @@
 
 (defonce app
   (r/atom {:running?  true
+           ;; false hides the control panel so the canvas fills the window
+           :panel-open? true
            :tab       :controls
            ;; which matrix generator "New rules" and the colour slider use
            :generator :random
@@ -30,9 +32,12 @@
 (defn respawn!
   "Throw a fresh set of particles into the world."
   []
-  (let [rs (current-rules)]
+  (let [rs     (current-rules)
+        ;; keep the current shape so the new world fits the canvas at once
+        aspect (if-let [w @!world] (/ (sim/width w) (sim/height w)) 1.0)]
     (reset! !world (-> (sim/make-world (get-in rs [:world :particles])
-                                       (rules/color-count rs))
+                                       (rules/color-count rs)
+                                       aspect)
                        (sim/set-matrix! (:matrix rs))))))
 
 ;; ---------------------------------------------------------------------------
@@ -79,6 +84,10 @@
 
 (defn toggle-running! []
   (swap! app update :running? not))
+
+(defn toggle-panel! []
+  (swap! app update :panel-open? not)
+  (persist/write-panel-open! (:panel-open? @app)))
 
 (defn set-tab! [tab]
   (swap! app assoc :tab tab))
@@ -167,14 +176,33 @@
       (not= (:matrix ro) (:matrix rn))
       (some-> @!world (sim/set-matrix! (:matrix rn))))))
 
+(defn- typing? [^js e]
+  (let [^js el (.-target e)
+        tag    (some-> el .-tagName .toLowerCase)]
+    (or (#{"input" "textarea" "select"} tag)
+        (and el (.-isContentEditable el)))))
+
+(defn- on-key-down
+  "H shows or hides the panel. Ignored while typing or with modifier keys."
+  [^js e]
+  (when (and (= "h" (some-> (.-key e) .toLowerCase))
+             (not (or (.-metaKey e) (.-ctrlKey e) (.-altKey e)))
+             (not (typing? e)))
+    (.preventDefault e)
+    (toggle-panel!)))
+
 (defonce ^:private started? (atom false))
 
 (defn init! []
   (add-watch app ::sync on-change)
   (when-not @started?
     (reset! started? true)
-    (swap! app assoc :saved (persist/read-saved))
+    (swap! app assoc
+           :saved (persist/read-saved)
+           :panel-open? (persist/read-panel-open))
     (load-from-url!)
-    (.addEventListener js/window "hashchange" #(load-from-url!)))
+    (.addEventListener js/window "hashchange" #(load-from-url!))
+    ;; look the handler up each time so hot reload picks up edits
+    (.addEventListener js/window "keydown" #(on-key-down %)))
   (when-not @!world
     (respawn!)))

@@ -25,30 +25,39 @@ html, body {
   height: 100%;
 }
 
-/* The simulation lives on a square torus, so keep the canvas square. */
+/* The canvas takes all the space the panel doesn't. The world reshapes
+   itself to match, so it needn't be square. Absolute positioning keeps the
+   canvas from feeding back into the size of its own box. */
 .stage-wrap {
-  /* As big as the window height allows, leaving at least 300px for the panel. */
-  flex: 0 1 auto;
-  width: min(100vh, calc(100vw - 300px));
+  flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  position: relative;
 }
 
 .stage {
-  width: 100%;
-  aspect-ratio: 1 / 1;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
 }
 
 .stage canvas { display: block; }
 
-/* The panel takes the rest of the width. Its two sections sit side by side
-   when there is room (about 540px), so everything fits without scrolling on
-   laptop-height windows; otherwise they stack and the panel scrolls. */
+/* Shown over the canvas while the panel is hidden. */
+.show-panel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  background: rgba(14, 15, 24, 0.7);
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}
+.show-panel:hover, .show-panel:focus-visible { opacity: 1; }
+
+/* A fixed width: 560px fits the two sections side by side, so everything
+   shows without scrolling on laptop-height windows. On narrower windows it
+   shrinks to one column and scrolls. */
 .panel {
-  flex: 1 1 300px;
+  flex: 0 1 560px;
   min-width: 300px;
   height: 100%;
   overflow-y: auto;
@@ -62,6 +71,15 @@ html, body {
 }
 
 .panel > header { grid-column: 1 / -1; margin-bottom: 4px; }
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hide-panel { padding: 3px 8px; font-size: 12px; color: var(--muted); }
+.hide-panel:hover { color: var(--text); }
 .panel > .wide { grid-column: 1 / -1; }
 
 h1 {
@@ -222,6 +240,7 @@ textarea.edn:focus { outline: none; border-color: var(--accent); }
 
 @media (max-width: 760px) {
   .layout { flex-direction: column; }
-  .stage-wrap { flex: 0 0 auto; width: 100%; }
-  .panel { flex: 1 1 auto; min-width: 0; height: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .stage-wrap { flex: 0 0 auto; height: min(100vw, 60vh); }
+  .layout.panel-hidden .stage-wrap { flex: 1 1 auto; height: auto; }
+  .panel { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto; border-left: 0; border-top: 1px solid var(--line); }
 }

@@ -24,7 +24,32 @@
   (is (close? 0.1 (sim/wrap-delta -0.9)))
   (is (close? 0.25 (sim/wrap-delta 0.25)))
   (is (close? 0.2 (sim/wrap-pos 1.2)))
-  (is (close? 0.8 (sim/wrap-pos -0.2))))
+  (is (close? 0.8 (sim/wrap-pos -0.2)))
+  (testing "sides other than 1"
+    (is (close? -0.2 (sim/wrap-delta 1.8 2.0)))
+    (is (close? 0.5 (sim/wrap-delta 0.5 2.0)))
+    (is (close? 0.1 (sim/wrap-pos 0.6 0.5)))
+    (is (close? 0.4 (sim/wrap-pos -0.1 0.5)))
+    (is (< (sim/wrap-pos 0.5 0.5) 0.5))))
+
+(deftest world-shape
+  (testing "area stays 1 and the aspect is clamped"
+    (doseq [a [0.1 0.5 1.0 1.8 9.0]]
+      (let [[w h] (sim/dims a)]
+        (is (close? 1.0 (* w h)))
+        (is (<= sim/min-aspect (/ w h) sim/max-aspect)))))
+  (testing "reshape! stretches positions to the new shape"
+    (let [world (sim/make-world 300 3)
+          x0    (aget (:xs world) 0)
+          y0    (aget (:ys world) 0)
+          [w h] (sim/dims 2.0)]
+      (sim/reshape! world 2.0)
+      (is (close? w (sim/width world)))
+      (is (close? h (sim/height world)))
+      (is (close? (* w x0) (aget (:xs world) 0)))
+      (is (close? (* h y0) (aget (:ys world) 0)))
+      (is (every? #(and (<= 0.0 %) (< % w)) (array-seq (:xs world))))
+      (is (every? #(and (<= 0.0 %) (< % h)) (array-seq (:ys world)))))))
 
 (deftest presets-are-k-by-k-and-in-range
   (doseq [[preset _] sim/presets
@@ -42,24 +67,29 @@
   [(vec (array-seq (:fxs world))) (vec (array-seq (:fys world)))])
 
 (deftest grid-matches-brute-force
-  (doseq [r-max [0.1 0.15 0.3]]
+  (doseq [aspect [1.0 1.8 0.5]
+          r-max  [0.1 0.15 0.22]]
     (let [params (assoc sim/default-params :r-max r-max)
-          world  (-> (sim/make-world 600 5)
+          world  (-> (sim/make-world 600 5 aspect)
                      (sim/set-matrix! (sim/matrix-preset :random 5)))
+          label  (str "aspect " aspect ", r-max " r-max)
           [bx by] (forces (sim/compute-forces-brute! world params))
           [gx gy] (forces (sim/compute-forces-grid! world params))]
       (is (some #(not (zero? %)) bx) "particles actually interact")
-      (is (every? true? (map close? bx gx)) (str "x forces, r-max " r-max))
-      (is (every? true? (map close? by gy)) (str "y forces, r-max " r-max)))))
+      (is (every? true? (map close? bx gx)) (str "x forces, " label))
+      (is (every? true? (map close? by gy)) (str "y forces, " label)))))
 
 (deftest stepping-keeps-particles-on-the-torus
-  (let [params (assoc sim/default-params :force-factor 30.0)
-        world  (-> (sim/make-world 500 4)
-                   (sim/set-matrix! (sim/matrix-preset :random 4)))]
-    (dotimes [_ 50] (sim/step! world params))
-    (is (every? #(and (<= 0.0 %) (< % 1.0)) (array-seq (:xs world))))
-    (is (every? #(and (<= 0.0 %) (< % 1.0)) (array-seq (:ys world))))
-    (is (every? js/isFinite (array-seq (:vxs world))))))
+  (doseq [aspect [1.0 1.6]]
+    (let [params (assoc sim/default-params :force-factor 30.0)
+          world  (-> (sim/make-world 500 4 aspect)
+                     (sim/set-matrix! (sim/matrix-preset :random 4)))
+          w      (sim/width world)
+          h      (sim/height world)]
+      (dotimes [_ 50] (sim/step! world params))
+      (is (every? #(and (<= 0.0 %) (< % w)) (array-seq (:xs world))))
+      (is (every? #(and (<= 0.0 %) (< % h)) (array-seq (:ys world))))
+      (is (every? js/isFinite (array-seq (:vxs world)))))))
 
 (deftest palette-colours
   (is (= 0xff0000 (palette/hsl->int 0 1 0.5)))

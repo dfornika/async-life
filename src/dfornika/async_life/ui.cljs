@@ -18,7 +18,7 @@
                  (if el (render/attach! el) (render/detach!))
                  nil)]
     (fn []
-      [:div.stage-wrap [:div.stage {:ref ref-fn}]])))
+      [:div.stage {:ref ref-fn}])))
 
 ;; ---------------------------------------------------------------------------
 ;; Controls tab
@@ -234,11 +234,17 @@
 
 ;; The panel is a grid. Its sections sit side by side when there's room
 ;; beside the canvas (most laptop and desktop windows), so the controls are
-;; visible without scrolling; on narrow windows they stack.
+;; visible without scrolling; on narrow windows they stack. It can be hidden
+;; (button or H) so the canvas fills the window.
 (defn panel []
   [:aside.panel
    [:header
-    [:h1 "async-life " [fps]]
+    [:div.panel-title
+     [:h1 "async-life " [fps]]
+     [:button.hide-panel {:title      "Hide controls (H)"
+                          :aria-label "Hide controls"
+                          :on-click   state/toggle-panel!}
+      "Hide"]]
     [:p.subtitle (:name (state/current-rules))]
     [toolbar]
     [tabs]]
@@ -246,7 +252,16 @@
      :edn [edn-tab]
      [controls-tab])])
 
+(defn show-panel-button []
+  [:button.show-panel {:title      "Show controls (H)"
+                       :aria-label "Show controls"
+                       :on-click   state/toggle-panel!}
+   "Controls"])
+
 (defn app []
-  [:main.layout
-   [stage]
-   [panel]])
+  (let [open? (:panel-open? @state/app)]
+    [:main.layout {:class (when-not open? "panel-hidden")}
+     [:div.stage-wrap
+      [stage]
+      (when-not open? [show-panel-button])]
+     (when open? [panel])]))
