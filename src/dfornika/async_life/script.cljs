@@ -446,3 +446,18 @@
                      table       (assoc :table table)
                      rate        (assoc :rate rate)
                      spontaneous (assoc :spontaneous spontaneous)))))))
+
+(defn in-effect
+  "The rule map as it's in effect right now: `rules` with a running
+  script's latest output laid over it (`out`, as `check-output` gives it),
+  and the matrix replaced by what the world is using. That's `evolved`, the
+  average genome of each colour, when evolution is on (it already includes
+  any shift a script made), or else the script's `matrix`. Each is
+  optional; with none of them this is `rules` unchanged."
+  [rules {:keys [out matrix evolved]}]
+  (let [k  (count (:colors rules))
+        ok (fn [m] (and (sequential? m) (= k (count m)) (every? #(= k (count %)) m)))
+        m  (cond (ok evolved) evolved
+                 (ok matrix)  matrix)]
+    (cond-> (apply-to-rules rules (or out {}))
+      m (assoc :matrix (mapv (fn [row] (mapv #(clamp % -1 1) row)) m)))))

@@ -397,3 +397,4 @@ textarea.edn.live { opacity: 0.85; cursor: default; }
   .panel-resizer { display: none; }
   .panel { flex-basis: auto !important; }
 }
+.edn-view { margin: 0 0 8px; }

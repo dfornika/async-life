@@ -25,7 +25,9 @@ Live: https://dfornika.github.io/async-life/
   The Controls tab has rule generators, a clickable attraction-matrix
   editor and sliders. The Rules (EDN) tab shows the whole rule map as
   EDN and follows it as the rules change; Edit pauses it so you can edit
-  the text, then Apply or Cancel. It also has saved rule sets (kept in
+  the text, then Apply or Cancel. While a script or evolution is running,
+  it shows the rules in effect now (their changes included, updated
+  twice a second), with a switch to the rule map itself. It also has saved rule sets (kept in
   the browser), share links and .edn files. The Evolution and
   Transmutation tabs turn on and tune those layers. The panel hides with
   its Hide button or the H key, and the canvas then fills the window.
