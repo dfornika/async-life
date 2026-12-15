@@ -1,0 +1,19 @@
+{
+  "name": "async-life",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Particle life in ClojureScript, rendered with PixiJS",
+  "scripts": {
+    "dev": "shadow-cljs watch app",
+    "release": "shadow-cljs release app",
+    "test": "shadow-cljs compile test && node out/node-tests.js"
+  },
+  "dependencies": {
+    "pixi.js": "^8.23.0",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3"
+  },
+  "devDependencies": {
+    "shadow-cljs": "^3.6.0"
+  }
+}

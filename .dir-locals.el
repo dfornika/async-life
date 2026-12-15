@@ -1,3 +1,3 @@
-((clojurescript-mode . ((cider-clojure-cli-global-options . "-R:fig")
-			(cider-default-cljs-repl . figwheel-main)
-			(cider-figwheel-main-default-options . ":dev"))))
+((nil . ((cider-preferred-build-tool . shadow-cljs)
+         (cider-default-cljs-repl . shadow)
+         (cider-shadow-default-options . ":app"))))
