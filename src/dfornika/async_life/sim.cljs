@@ -160,6 +160,40 @@
       :touch-w  (js/Float32Array. n)
       :touch-by (js/Int32Array. n)})))
 
+(def ^:private per-particle
+  "The world's per-particle arrays, with how many slots each particle has."
+  [[:xs 1] [:ys 1] [:vxs 1] [:vys 1] [:fxs 1] [:fys 1] [:types 1]
+   [:cell-of 1] [:order 1] [:nbrs 1] [:kins 1] [:score 1]
+   [:touch-w 1] [:touch-by 1]])
+
+(defn add-particles
+  "A new world with the particles of `world` plus one of `type` at each
+  (x, y) in `points`, at rest, each with its type's matrix row as genome.
+  The old particles keep their indices."
+  [world type points]
+  (let [{:keys [n k matrix]} world
+        m      (count points)
+        n'     (+ n m)
+        grow   (fn [^js a stride]
+                 (let [b (new (.-constructor a) (* stride n'))]
+                   (.set b a)
+                   b))
+        world' (reduce (fn [w [key stride]] (assoc w key (grow (get world key) stride)))
+                       (assoc world :n n' :genes (grow (:genes world) k))
+                       per-particle)
+        {:keys [xs ys types genes touch-by]} world'
+        w      (width world)
+        h      (height world)]
+    (doseq [[j [x y]] (map-indexed vector points)]
+      (let [i (+ n j)]
+        (aset xs i (wrap-pos x w))
+        (aset ys i (wrap-pos y h))
+        (aset types i type)
+        (aset touch-by i -1)
+        (dotimes [c k]
+          (aset genes (+ (* k i) c) (aget matrix (+ (* k type) c))))))
+    world'))
+
 (defn reshape!
   "Stretch the world to `aspect` (width / height), moving every particle
   proportionally. Does nothing when the shape already matches."

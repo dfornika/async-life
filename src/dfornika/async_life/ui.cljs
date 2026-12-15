@@ -4,6 +4,7 @@
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
             [dfornika.async-life.sim :as sim]
+            [dfornika.async-life.brush :as brush]
             [dfornika.async-life.history :as history]
             [dfornika.async-life.state :as state]
             [dfornika.async-life.view :as view]))
@@ -11,54 +12,184 @@
 (defn- fmt-fixed [digits]
   (fn [v] (.toFixed (js/Number v) digits)))
 
+(defn- spray-count
+  "Particles added per spray tick (20 a second) for a brush of `size` px."
+  [size]
+  (max 2 (js/Math.round (/ size 8))))
+
 (defn- attach-view-controls!
-  "Scroll to zoom toward the cursor, drag to pan, double-click to reset.
+  "Pointer controls on the canvas. Scroll zooms toward the cursor. Dragging
+  pans the view, grabs particles or sprays new ones, depending on the tool;
+  right- or middle-dragging always pans. Double-click resets the view.
   Native listeners, because React's wheel listener is passive and can't
   stop the browser from zooming the page on a trackpad pinch. Returns a
   function that removes them."
   [^js el]
   (let [!drag  (atom nil)
+        ;; a circle that shows the brush under the pointer
+        ^js ring (doto (js/document.createElement "div")
+                   (-> .-className (set! "brush-ring")))
+        _      (.appendChild el ring)
         local  (fn [^js e]
                  (let [^js r (.getBoundingClientRect el)]
                    [(- (.-clientX e) (.-left r)) (- (.-clientY e) (.-top r))
                     (.-width r) (.-height r)]))
+        ;; pointer position and brush radii in world units
+        at     (fn [px py w h]
+                 (let [world   @state/!world
+                       [fx fy] (view/to-world @state/!view w h px py)]
+                   [(* fx (sim/width world)) (* fy (sim/height world))]))
+        radii  (fn [w h]
+                 (let [world @state/!world
+                       z     (:zoom @state/!view)
+                       size  (get-in @state/app [:brush :size])]
+                   [(/ (* size (sim/width world)) (* w z))
+                    (/ (* size (sim/height world)) (* h z))]))
+        show-ring! (fn [px py]
+                     (let [tool (:tool @state/app)
+                           size (get-in @state/app [:brush :size])
+                           ^js st (.-style ring)]
+                       (if (= tool :pan)
+                         (set! (.-display st) "none")
+                         (do (set! (.-display st) "block")
+                             (set! (.-width st) (str (* 2 size) "px"))
+                             (set! (.-height st) (str (* 2 size) "px"))
+                             (set! (.-left st) (str (- px size) "px"))
+                             (set! (.-top st) (str (- py size) "px"))
+                             (.toggle (.-classList ring) "adding" (= tool :add))))))
+        spray! (fn []
+                 (when-let [{:keys [px py w h]} @!drag]
+                   (let [[x y]   (at px py w h)
+                         [rx ry] (radii w h)
+                         {:keys [size color]} (:brush @state/app)
+                         k       (rules/color-count (state/current-rules))]
+                     (swap! state/!world brush/spray (min color (dec k))
+                            (spray-count size) x y rx ry))))
         wheel  (fn [^js e]
                  (.preventDefault e)
                  (let [[px py w h] (local e)
                        ;; deltaMode 1 is lines (some mice in Firefox)
                        dy (* (.-deltaY e) (if (= 1 (.-deltaMode e)) 16 1))]
-                   (swap! state/!view view/zoom-at w h px py (view/wheel-factor dy))))
+                   (swap! state/!view view/zoom-at w h px py (view/wheel-factor dy))
+                   (show-ring! px py)))
         down   (fn [^js e]
-                 (when (zero? (.-button e))
-                   (.setPointerCapture el (.-pointerId e))
-                   (reset! !drag [(.-clientX e) (.-clientY e)])
-                   (.add (.-classList el) "dragging")))
+                 (let [[px py w h] (local e)
+                       button (.-button e)
+                       tool   (:tool @state/app)
+                       world  @state/!world
+                       [x y]  (when world (at px py w h))
+                       held   (when (and world (= tool :grab) (zero? button))
+                                (let [[rx ry] (radii w h)
+                                      ids     (brush/pick world x y rx ry)]
+                                  (when (pos? (.-length ids))
+                                    (brush/grab world ids x y))))
+                       mode   (cond
+                                (not (zero? button)) :pan
+                                held                 :grab
+                                (and world (= tool :add)) :add
+                                :else                :pan)]
+                   (when (#{0 1 2} button)
+                     (.preventDefault e)
+                     (.setPointerCapture el (.-pointerId e))
+                     (reset! !drag {:mode mode :cx (.-clientX e) :cy (.-clientY e)
+                                    :px px :py py :w w :h h})
+                     (.add (.-classList el) "dragging")
+                     (case mode
+                       :grab (reset! state/!grab {:held held :x x :y y :vx 0.0 :vy 0.0
+                                                  :t (js/performance.now)})
+                       :add  (do (spray!)
+                                 (swap! !drag assoc :timer (js/setInterval spray! 50)))
+                       nil))))
         move   (fn [^js e]
-                 (when-let [[x0 y0] @!drag]
-                   (let [x (.-clientX e)
-                         y (.-clientY e)
-                         ^js r (.getBoundingClientRect el)]
-                     (reset! !drag [x y])
-                     (swap! state/!view view/pan-by (.-width r) (.-height r)
-                            (- x x0) (- y y0)))))
+                 (let [[px py w h] (local e)]
+                   (show-ring! px py)
+                   (when-let [{:keys [mode cx cy]} @!drag]
+                     (let [x (.-clientX e)
+                           y (.-clientY e)]
+                       (swap! !drag assoc :cx x :cy y :px px :py py :w w :h h)
+                       (case mode
+                         :pan  (swap! state/!view view/pan-by w h (- x cx) (- y cy))
+                         :grab (when-let [g @state/!grab]
+                                 (let [world  @state/!world
+                                       [wx wy] (at px py w h)
+                                       now    (js/performance.now)
+                                       dt     (max 0.004 (/ (- now (:t g)) 1000))
+                                       ;; pointer velocity, smoothed and capped
+                                       inst   (fn [d len v]
+                                                (let [u (/ (sim/wrap-delta d len) dt)]
+                                                  (-> (+ (* 0.5 v) (* 0.5 u)) (max -2.0) (min 2.0))))]
+                                   (reset! state/!grab
+                                           (assoc g :x wx :y wy :t now
+                                                  :vx (inst (- wx (:x g)) (sim/width world) (:vx g))
+                                                  :vy (inst (- wy (:y g)) (sim/height world) (:vy g))))))
+                         nil)))))
         up     (fn [^js e]
-                 (when @!drag
+                 (when-let [{:keys [timer]} @!drag]
+                   (when timer (js/clearInterval timer))
                    (reset! !drag nil)
+                   ;; let go: held particles keep the pointer's last velocity
+                   (reset! state/!grab nil)
                    (.remove (.-classList el) "dragging")
                    (when (.hasPointerCapture el (.-pointerId e))
                      (.releasePointerCapture el (.-pointerId e)))))
-        dbl    (fn [_] (state/reset-view!))
+        leave  (fn [_]
+                 (when-not @!drag
+                   (set! (.. ring -style -display) "none")))
+        dbl    (fn [_]
+                 (when (= :pan (:tool @state/app))
+                   (state/reset-view!)))
+        menu   (fn [^js e] (.preventDefault e))
         events [["wheel" wheel #js {:passive false}]
                 ["pointerdown" down nil]
                 ["pointermove" move nil]
                 ["pointerup" up nil]
                 ["pointercancel" up nil]
-                ["dblclick" dbl nil]]]
+                ["pointerleave" leave nil]
+                ["dblclick" dbl nil]
+                ["contextmenu" menu nil]]]
     (doseq [[ev f opts] events]
       (.addEventListener el ev f opts))
     (fn []
+      (when-let [{:keys [timer]} @!drag]
+        (when timer (js/clearInterval timer)))
+      (.remove ring)
       (doseq [[ev f] events]
         (.removeEventListener el ev f)))))
+
+(def ^:private tool-names
+  [[:pan  "Move" "Drag to move the view (Esc)"]
+   [:grab "Grab" "Drag particles under the brush; let go to throw them (G)"]
+   [:add  "Add"  "Drag to spray new particles of the chosen colour (A)"]])
+
+(defn tools
+  "Tool picker over the top-left corner of the canvas."
+  []
+  (let [{:keys [tool brush]} @state/app
+        colors (:colors (state/current-rules))
+        color  (min (:color brush) (dec (count colors)))]
+    [:div.tools
+     (into [:div.tool-buttons]
+           (for [[id label title] tool-names]
+             [:button {:class    (when (= tool id) "active")
+                       :title    title
+                       :on-click #(state/set-tool! id)}
+              label]))
+     (when (not= tool :pan)
+       [:label.brush-size {:title "Brush size"}
+        [:span "Size"]
+        [:input {:type      "range" :min 8 :max 160 :step 2
+                 :value     (:size brush)
+                 :on-change #(state/set-brush-size! (js/parseFloat (.. % -target -value)))}]])
+     (when (= tool :add)
+       (into [:div.brush-colors]
+             (map-indexed (fn [i c]
+                            [:button.swatch-button
+                             {:class      (when (= i color) "active")
+                              :style      {:background c :color c}
+                              :title      (str "Add colour " (inc i))
+                              :aria-label (str "Add colour " (inc i))
+                              :on-click   #(state/set-brush-color! i)}])
+                          colors)))]))
 
 (defn stage
   "Host element for the Pixi canvas."
@@ -75,7 +206,7 @@
                     (render/detach!))
                   nil)]
     (fn []
-      [:div.stage {:ref ref-fn :title "Scroll to zoom, drag to pan, double-click to reset"}])))
+      [:div.stage {:ref ref-fn}])))
 
 (defn population-chart
   "Each colour's share of the particles over the last stretch of simulated
@@ -210,7 +341,8 @@
               :checked   (boolean (:chart? @state/app))
               :on-change state/toggle-chart!}]
      " Population chart (C)"]
-    [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to reset."]]])
+    [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to "
+     "reset. Grab (G) drags particles, Add (A) sprays new ones."]]])
 
 ;; ---------------------------------------------------------------------------
 ;; Evolution tab
@@ -556,11 +688,12 @@
    "Controls"])
 
 (defn app []
-  (let [open? (:panel-open? @state/app)]
+  (let [{open? :panel-open? tool :tool} @state/app]
     [:main.layout {:class (when-not open? "panel-hidden")}
-     [:div.stage-wrap
+     [:div.stage-wrap {:class (str "tool-" (name (or tool :pan)))}
       [stage]
       [view-badge]
+      [tools]
       [population-chart]
       (when-not open? [show-panel-button])]
      (when open? [panel])]))

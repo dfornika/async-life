@@ -120,20 +120,33 @@
       (when (and (pos? w) (pos? h))
         (/ w h)))))
 
-(defn- rebuild-particles!
-  "Replace every sprite after the world was respawned or the colours changed."
+(defn- sync-particles!
+  "Match the sprites to a new world (respawned, grown by the brush) or new
+  colours. Sprites are reused and re-tinted; only the difference in number
+  is added or removed, so spraying particles in stays cheap."
   [world colors]
   (let [{:keys [n types]} world
-        tints             (mapv palette/hex->int colors)
-        texture           (:texture @!pixi)
-        ^js container     (:container @!pixi)]
-    (.removeParticles container)
-    (dotimes [i n]
-      (.addParticle container
-                    (pixi/Particle. #js {:texture texture
-                                         :anchorX 0.5
-                                         :anchorY 0.5
-                                         :tint    (nth tints (aget types i) 0xffffff)})))
+        state             @!pixi
+        tints             (if (= colors (:colors state))
+                            (:tints state)
+                            (mapv palette/hex->int colors))
+        texture           (:texture state)
+        ^js container     (:container state)
+        particles         (.-particleChildren container)
+        m                 (.-length particles)]
+    (when (> m n)
+      (.removeParticles container n m))
+    (dotimes [i (min m n)]
+      (set! (.-tint ^js (aget particles i)) (nth tints (aget types i) 0xffffff)))
+    (loop [i m]
+      (when (< i n)
+        (.addParticle container
+                      (pixi/Particle. #js {:texture texture
+                                           :anchorX 0.5
+                                           :anchorY 0.5
+                                           :tint    (nth tints (aget types i) 0xffffff)}))
+        (recur (inc i))))
+    (.update container)
     (swap! !pixi assoc
            :world world
            :colors colors
@@ -164,8 +177,9 @@
 
 (defn draw!
   "Copy positions from the world onto the sprites, styled by the rule map's
-  :colors and :look, through `view` (see `dfornika.async-life.view`)."
-  [world {:keys [colors look]} {:keys [zoom cx cy]}]
+  :colors and :look, through `view` (see `dfornika.async-life.view`).
+  Particles in `held` (indices, or nil) are drawn larger."
+  [world {:keys [colors look]} {:keys [zoom cx cy]} held]
   (let [state         @!pixi
         ^js app       (:app state)
         ^js container (:container state)
@@ -173,7 +187,7 @@
     (when container
       (if-not (and (identical? world (:world state))
                    (= colors (:colors state)))
-        (rebuild-particles! world colors)
+        (sync-particles! world colors)
         (retint-changed! world))
       (let [{:keys [n xs ys]} world
             {:keys [trail glow]} look
@@ -213,4 +227,12 @@
             (set! (.-x p) (+ half-w (* zw (- dx (js/Math.round dx)))))
             (set! (.-y p) (+ half-h (* zh (- dy (js/Math.round dy)))))
             (set! (.-scaleX p) scale)
-            (set! (.-scaleY p) scale)))))))
+            (set! (.-scaleY p) scale)))
+        (when held
+          (let [big (* 1.8 scale)]
+            (dotimes [j (.-length held)]
+              (let [i (aget held j)]
+                (when (< i n)
+                  (let [^js p (aget particles i)]
+                    (set! (.-scaleX p) big)
+                    (set! (.-scaleY p) big)))))))))))

@@ -1,5 +1,6 @@
 (ns dfornika.async-life
   (:require [reagent.dom.client :as rdomc]
+            [dfornika.async-life.brush :as brush]
             [dfornika.async-life.history :as history]
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
@@ -52,7 +53,12 @@
         (sim/reshape! world a))
       (when running?
         (advance! world (rules/sim-params rs) (or speed 1.0)))
-      (render/draw! world rs @state/!view))
+      ;; particles held by the grab tool follow the pointer, even when
+      ;; paused, and stop when the pointer has stopped
+      (when-let [{:keys [held x y vx vy t]} @state/!grab]
+        (let [still? (> (- (js/performance.now) t) 80)]
+          (brush/hold! world held x y (if still? 0.0 vx) (if still? 0.0 vy))))
+      (render/draw! world rs @state/!view (:ids (:held @state/!grab))))
     (when (zero? (mod (swap! !frame inc) 30))
       (swap! state/stats assoc
              :fps (js/Math.round (.-FPS ticker))
