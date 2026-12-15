@@ -177,3 +177,21 @@
     (testing "changing the number of colours resizes the functions"
       (is (= 6 (count (:per-color (rules/script-layer (rules/with-color-count pc :random 6))))))
       (is (empty? (:errors (rules/validate (rules/with-color-count pc :random 2))))))))
+
+(deftest rules-in-effect
+  (let [rs (assoc (rules/generate :random 3) :physics {:reach 0.1 :inner 0.3 :force 5.0
+                                                       :friction 0.025 :dt 0.02})
+        m  [[1 0 0] [0 1 0] [0 0 1]]
+        ev [[0.5 0 0] [0 0.5 0] [0 0 2]]]
+    (is (= rs (script/in-effect rs {})) "nothing running: the rule map itself")
+    (testing "a script's settings and matrix"
+      (let [r (script/in-effect rs {:out {:physics {:force 9.0} :rate 3.0} :matrix m})]
+        (is (= 9.0 (get-in r [:physics :force])))
+        (is (= 0.025 (get-in r [:physics :friction])))
+        (is (= 3.0 (get-in r [:layers :transmutation :rate])))
+        (is (= m (:matrix r)))
+        (is (empty? (:errors (rules/validate r))) "still a valid rule map")))
+    (testing "evolution's average wins over the script's matrix, clamped to -1..1"
+      (is (= [[0.5 0 0] [0 0.5 0] [0 0 1]] (:matrix (script/in-effect rs {:matrix m :evolved ev})))))
+    (testing "a matrix of the wrong size is ignored"
+      (is (= (:matrix rs) (:matrix (script/in-effect rs {:matrix [[1]]})))))))

@@ -788,14 +788,35 @@ Helpers: sin cos tan abs sqrt exp log pow
   sliders, the brush's colour count, loading a preset) until Edit freezes
   it for editing; Apply or Cancel goes back to following them."
   []
-  (let [{:keys [editor] rs :rules} @state/app
+  (let [{:keys [editor edn-view] rs :rules} @state/app
         editing? (:dirty? editor)
-        text     (if editing? (:text editor) (rules/format-edn rs))
+        ;; what a script or evolution is doing right now, if anything
+        {sc :script ev :evolution} @state/stats
+        changing? (boolean (or sc (:mean ev)))
+        live?    (and changing? (not editing?) (not= edn-view :rules))
+        live-rs  (when live?
+                   (script/in-effect rs {:out     (:out sc)
+                                         :matrix  (:matrix sc)
+                                         :evolved (:mean ev)}))
+        text     (cond editing? (:text editor)
+                       live?    (rules/format-edn live-rs)
+                       :else    (rules/format-edn rs))
         result   (if editing? (rules/parse text) (rules/validate rs))
         errors   (:errors result)
         warnings (:warnings result)]
     [:section.wide
      [:h2 "Rules as EDN"]
+     (when (and changing? (not editing?))
+       [:div.toolbar.edn-view
+        [:span.segmented
+         [:button {:class    (when live? "active")
+                   :title    "The rules with the script's and evolution's changes, as they are now"
+                   :on-click #(state/set-edn-view! :live)}
+          "In effect now"]
+         [:button {:class    (when-not live? "active")
+                   :title    "The rule map itself, without those changes; this is what Edit edits"
+                   :on-click #(state/set-edn-view! :rules)}
+          "Rule map"]]])
      [:textarea.edn {:class         (when-not editing? "live")
                      :value         text
                      :read-only     (not editing?)
@@ -812,11 +833,16 @@ Helpers: sin cos tan abs sqrt exp log pow
         [:<>
          [:button.primary {:disabled (seq errors) :on-click state/apply-text!} "Apply"]
          [:button {:on-click state/revert-text!} "Cancel"]]
-        [:button.primary {:on-click #(state/edit-text! text)
-                          :title    "Stop following the running rules and edit this text"}
+        [:button.primary {:on-click #(state/edit-text! (rules/format-edn rs))
+                          :title    "Stop following the running rules and edit the rule map"}
          "Edit"])
       [:span.edn-status
        (cond
+         live?          (str "In effect now, with "
+                             (cond (and sc (:mean ev)) "the script's and evolution's"
+                                   sc                  "the script's"
+                                   :else               "evolution's")
+                             " changes. Edit changes the rule map.")
          (not editing?) "Live: follows the rules as they change."
          (seq errors)   (str (count errors) (if (= 1 (count errors)) " problem" " problems")
                              " to fix before applying.")

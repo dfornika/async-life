@@ -213,6 +213,12 @@
     (swap! app assoc :panel-width w)
     (when save? (persist/write-panel-width! w))))
 
+(defn set-edn-view!
+  "Show the rules as :live (what's in effect, script and evolution
+  included) or :rules (the rule map itself) on the Rules (EDN) tab."
+  [view]
+  (swap! app assoc :edn-view view))
+
 (defn set-tab! [tab]
   (swap! app assoc :tab tab))
 
