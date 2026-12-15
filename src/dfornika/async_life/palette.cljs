@@ -35,3 +35,23 @@
   "Colour of type `i` of `k`, as a CSS string."
   [i k]
   (str "hsl(" (hue i k) " " (* 100 saturation) "% " (* 100 lightness) "%)"))
+
+(defn int->hex
+  "0xRRGGBB integer to a \"#rrggbb\" string."
+  [n]
+  (str "#" (.padStart (.toString n 16) 6 "0")))
+
+(defn hex->int
+  "\"#rrggbb\" string to a 0xRRGGBB integer."
+  [s]
+  (js/parseInt (subs s 1) 16))
+
+(defn color-hex
+  "Colour of type `i` of `k`, as a \"#rrggbb\" string."
+  [i k]
+  (int->hex (color-int i k)))
+
+(defn colors
+  "Default colours for `k` types."
+  [k]
+  (mapv #(color-hex % k) (range k)))

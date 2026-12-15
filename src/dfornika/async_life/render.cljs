@@ -90,37 +90,41 @@
                (show-in-host!))))))))
 
 (defn- rebuild-particles!
-  "Replace every sprite after the world was respawned."
-  [world]
-  (let [{:keys [n k types]} world
-        texture             (:texture @!pixi)
-        ^js container       (:container @!pixi)]
+  "Replace every sprite after the world was respawned or the colours changed."
+  [world colors]
+  (let [{:keys [n types]} world
+        tints             (mapv palette/hex->int colors)
+        texture           (:texture @!pixi)
+        ^js container     (:container @!pixi)]
     (.removeParticles container)
     (dotimes [i n]
       (.addParticle container
                     (pixi/Particle. #js {:texture texture
                                          :anchorX 0.5
                                          :anchorY 0.5
-                                         :tint    (palette/color-int (aget types i) k)})))
-    (swap! !pixi assoc :world world)))
+                                         :tint    (nth tints (aget types i) 0xffffff)})))
+    (swap! !pixi assoc :world world :colors colors)))
 
 (defn draw!
-  "Copy positions from the world onto the sprites."
-  [world {:keys [trail particle-size]}]
+  "Copy positions from the world onto the sprites, styled by the rule map's
+  :colors and :look."
+  [world {:keys [colors look]}]
   (let [state         @!pixi
         ^js app       (:app state)
         ^js container (:container state)
         ^js fade      (:fade state)]
     (when container
-      (when-not (identical? world (:world @!pixi))
-        (rebuild-particles! world))
+      (when-not (and (identical? world (:world state))
+                     (= colors (:colors state)))
+        (rebuild-particles! world colors))
       (let [{:keys [n xs ys]} world
+            {:keys [trail glow]} look
             ^js screen     (.-screen app)
             w              (.-width screen)
             h              (.-height screen)
             ^js background (.. app -renderer -background)
             particles      (.-particleChildren container)
-            scale          (/ (* particle-size (/ (min w h) 800.0)) 64.0)]
+            scale          (/ (* glow (/ (min w h) 800.0)) 64.0)]
         ;; Trails: instead of clearing, paint a translucent rectangle over
         ;; the previous frame.
         (if (pos? trail)

@@ -1,6 +1,7 @@
 (ns dfornika.async-life
   (:require [reagent.dom.client :as rdomc]
             [dfornika.async-life.render :as render]
+            [dfornika.async-life.rules :as rules]
             [dfornika.async-life.sim :as sim]
             [dfornika.async-life.state :as state]
             [dfornika.async-life.ui :as ui]))
@@ -10,14 +11,15 @@
 (defonce !frame (atom 0))
 
 (defn tick!
-  "One animation frame: step the physics, then draw."
+  "One animation frame: step the physics, then draw. Both read the
+  current rule map, so edits take effect on the next frame."
   [^js ticker]
-  (let [settings @state/settings
-        world    @state/!world]
+  (let [{:keys [running?] rs :rules} @state/app
+        world                    @state/!world]
     (when world
-      (when (:running? settings)
-        (sim/step! world settings))
-      (render/draw! world settings))
+      (when running?
+        (sim/step! world (rules/sim-params rs)))
+      (render/draw! world rs))
     (when (zero? (mod (swap! !frame inc) 30))
       (swap! state/stats assoc :fps (js/Math.round (.-FPS ticker))))))
 
