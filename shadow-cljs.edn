@@ -20,6 +20,9 @@
          :release    {:module-hash-names 8}
          :modules    {:main      {:init-fn dfornika.async-life/init}
                       :scripting {:entries    [dfornika.async-life.scripting]
+                                  :depends-on #{:main}}
+                      ;; CodeMirror, fetched the first time a code editor shows
+                      :editor    {:entries    [dfornika.async-life.editor]
                                   :depends-on #{:main}}}}
 
   :test {:target    :node-test

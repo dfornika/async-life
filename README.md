@@ -22,13 +22,18 @@ Live: https://dfornika.github.io/async-life/
   is one EDN map. The panel's sliders and matrix grid edit that map, and
   the simulation reads it every frame.
 - **UI** (`ui.cljs`, `state.cljs`, `persist.cljs`): Reagent 2 on React 19.
-  The Controls tab has rule generators, a clickable attraction-matrix
-  editor and sliders. The Rules (EDN) tab shows the whole rule map as
-  EDN and follows it as the rules change; Edit pauses it so you can edit
-  the text, then Apply or Cancel. While a script or evolution is running,
-  it shows the rules in effect now (their changes included, updated
-  twice a second), with a switch to the rule map itself. It also has saved rule sets (kept in
-  the browser), share links and .edn files. The Evolution and
+  The clickable attraction matrix and the force, friction and reach
+  sliders sit above the tabs, so they stay in view on every tab (they
+  fold away to one line). The World tab has rule generators, the
+  particle and colour counts, and the look and sound settings. The
+  Rules (EDN) tab shows the whole rule map in a code editor
+  (CodeMirror, with Clojure syntax colours and bracket matching, loaded
+  only when needed) and follows it as the rules change; Edit pauses it so
+  you can edit the text, then Apply or Cancel. While a script or
+  evolution is running, a switch picks between the live values (their
+  changes included, updated twice a second) and your own settings. It
+  also has saved rule sets (kept in the browser), share links and .edn
+  files. The Script tab uses the same code editor. The Evolution and
   Transmutation tabs turn on and tune those layers. The panel hides with
   its Hide button or the H key, and the canvas then fills the window.
   Drag the panel's left edge to resize it (double-click to reset); the
@@ -119,8 +124,10 @@ particle's genome, so transmutation and evolution work together: a
 successful colour spreads its rules. The table above is the "cycle"
 pattern, like rock, paper, scissors, which makes travelling waves and
 spirals; the tab also has reverse, random and clear patterns, a clickable
-table and a live bar of how many particles each colour has. Changing the
-number of colours resets the table to the cycle pattern.
+table and a live bar of how many particles each colour has. Turning
+transmutation on, or changing the number of colours, starts with a
+clear table, so nothing converts until you pick a pattern; spontaneous
+switching can be turned up on its own without upsetting the world.
 
 `:spontaneous` lets any particle switch, now and then, to a random other
 colour, whoever it touches. It takes that colour's matrix row as its

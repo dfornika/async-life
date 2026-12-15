@@ -164,7 +164,9 @@
   (and (vector? table) (= k (count table)) (every? #(and (vector? %) (= k (count %))) table)))
 
 (defn with-transmutation
-  "Turn the transmutation layer on (default settings, cycle table) or off."
+  "Turn the transmutation layer on (default settings, and a clear table so
+  nothing converts until you choose; spontaneous switching can then be
+  turned up without upsetting the world) or off."
   [rules on?]
   (if on?
     (let [k (count (:colors rules))]
@@ -172,7 +174,7 @@
                  (fn [t]
                    (cond-> (merge transmutation-defaults t)
                      (not (table-fits? (:table t) k))
-                     (assoc :table (transmutation-table :cycle k))))))
+                     (assoc :table (transmutation-table :clear k))))))
     (update rules :layers dissoc :transmutation)))
 
 (defn script-layer
@@ -214,7 +216,7 @@
                  :colors (palette/colors k)
                  :matrix (generate-matrix generator k))
     (get-in rules [:layers :transmutation])
-    (assoc-in [:layers :transmutation :table] (transmutation-table :cycle k))
+    (assoc-in [:layers :transmutation :table] (transmutation-table :clear k))
 
     (get-in rules [:layers :script :per-color])
     (update-in [:layers :script :per-color] script/fit-per-color k)))

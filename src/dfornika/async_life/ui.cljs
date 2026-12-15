@@ -1,5 +1,6 @@
 (ns dfornika.async-life.ui
   (:require [reagent.core :as r]
+            [shadow.lazy :as lazy]
             [dfornika.async-life.persist :as persist]
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
@@ -274,13 +275,17 @@
                  (str "rgba(80, 230, 140, " (js/Math.abs v) ")")
                  (str "rgba(255, 70, 110, " (js/Math.abs v) ")"))})
 
-(defn matrix-editor []
+(defn matrix-editor
+  "The attraction matrix, clickable. `compact?` makes the cells smaller
+  and leaves out the hint."
+  [& [compact?]]
   (let [{:keys [colors matrix]} (state/current-rules)
         k      (count colors)
         swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
                                              :color      (nth colors i)}}])]
     [:div
-     (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
+     (into [:div.matrix {:class (when compact? "compact")
+                         :style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
             [:div.corner]]
            (concat
             (map swatch (range k))
@@ -302,9 +307,10 @@
                                        (state/nudge-cell! i j -0.2))}
                    (.toFixed v 1)])))
              (range k))))
-     [:p.hint
-      "Row: how that colour reacts to each column. Green pulls, red pushes. "
-      "Click +, right-click −, shift-click 0."]]))
+     (when-not compact?
+       [:p.hint
+        "Row: how that colour reacts to each column. Green pulls, red pushes. "
+        "Click +, right-click −, shift-click 0."])]))
 
 (defn generators []
   (let [current (:generator @state/app)]
@@ -340,13 +346,39 @@
        :unsupported [:p.hint "This browser can't play the sound."]
        nil)]))
 
-(defn controls-tab []
+(defn physics-sliders []
+  [:<>
+   [slider {:label "Force" :path [:physics :force] :min 1 :max 30 :step 0.5
+            :fmt (fmt-fixed 1)}]
+   [slider {:label "Friction half-life" :path [:physics :friction] :min 0.005 :max 0.2
+            :step 0.005 :fmt (fmt-fixed 3)}]
+   [slider {:label "Reach" :path [:physics :reach] :min 0.04 :max 0.2 :step 0.005
+            :fmt (fmt-fixed 3)}]])
+
+(defn pinned
+  "The matrix and the physics sliders, above the tabs so they stay in view
+  whichever tab is open. Folds to one line."
+  []
+  (let [open? (:pinned-open? @state/app)]
+    [:div.pinned {:class (when-not open? "folded")}
+     [:button.pinned-toggle {:on-click state/toggle-pinned!
+                             :aria-expanded (boolean open?)
+                             :title (if open? "Fold the matrix and physics away" "Show the matrix and physics")}
+      [:span.chevron (if open? "▾" "▸")] " Matrix and physics"]
+     (when open?
+       [:div.pinned-body
+        [:div.pinned-matrix
+         [matrix-editor true]
+         [:p.hint "Each row reacts to each column: green pulls, red pushes. "
+          "Click +, right-click −, shift-click 0."]]
+        [:div.pinned-sliders
+         [physics-sliders]]])]))
+
+(defn world-tab []
   [:<>
    [:section
-    [:h2 "Rules"]
+    [:h2 "New rules"]
     [generators]
-    [matrix-editor]]
-   [:section
     [:h2 "World"]
     [slider {:label "Particles" :path [:world :particles] :min 200 :max 3000 :step 100}]
     [slider {:label     "Colours"
@@ -354,14 +386,9 @@
              :min       rules/min-colors
              :max       rules/max-colors
              :step      1
-             :on-change state/set-colors!}]
-    [slider {:label "Reach" :path [:physics :reach] :min 0.04 :max 0.2 :step 0.005
-             :fmt (fmt-fixed 3)}]
-    [slider {:label "Force" :path [:physics :force] :min 1 :max 30 :step 0.5
-             :fmt (fmt-fixed 1)}]
-    [slider {:label "Friction half-life" :path [:physics :friction] :min 0.005 :max 0.2
-             :step 0.005 :fmt (fmt-fixed 3)}]
-    [:h2 "Look"]
+             :on-change state/set-colors!}]]
+   [:section
+    [:h2 "Look and sound"]
     [slider {:label "Trails" :path [:look :trail] :min 0 :max 0.95 :step 0.05
              :fmt (fmt-fixed 2)}]
     [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]
@@ -560,6 +587,61 @@
 (defn- apply-shortcut? [^js e]
   (and (= "Enter" (.-key e)) (or (.-metaKey e) (.-ctrlKey e))))
 
+(def ^:private editor-api
+  (lazy/loadable dfornika.async-life.editor/api))
+
+(defn code-editor
+  "A code editor: CodeMirror (syntax colours, matching brackets) once its
+  module has loaded, a plain textarea until then or if it can't load.
+  Props: :value, :read-only?, :on-change (gets the text), :on-submit
+  (⌘/Ctrl+Enter), :rows (height), :placeholder."
+  [_]
+  (let [!ready (r/atom (lazy/ready? editor-api))
+        !el    (atom nil)
+        !ed    (atom nil)
+        sync!  (fn [this]
+                 (let [{:keys [value read-only? on-change on-submit rows]} (r/props this)
+                       api (when @!ready @editor-api)]
+                   (when (and api @!el)
+                     (if-let [ed @!ed]
+                       (do ((:set-handlers! api) ed {:on-change on-change :on-submit on-submit})
+                           ((:set-read-only! api) ed read-only?)
+                           ((:set-value! api) ed (or value "")))
+                       (reset! !ed ((:mount! api) @!el
+                                    {:value      (or value "")
+                                     :read-only? read-only?
+                                     :on-change  on-change
+                                     :on-submit  on-submit
+                                     :min-height (str (* 1.45 12.5 (or rows 12)) "px")}))))))]
+    (when-not @!ready
+      (-> (lazy/load editor-api)
+          (.then #(reset! !ready true))
+          (.catch #(js/console.warn "The code editor didn't load; using a plain one" %))))
+    (r/create-class
+     {:display-name           "code-editor"
+      :component-did-mount    sync!
+      :component-did-update   sync!
+      :component-will-unmount (fn [_]
+                                (when-let [ed @!ed]
+                                  ((:destroy! @editor-api) ed)
+                                  (reset! !ed nil)))
+      :reagent-render
+      (fn [{:keys [value read-only? on-change on-submit rows placeholder class]}]
+        (if @!ready
+          [:div.code-editor {:class class :ref #(reset! !el %)}]
+          [:textarea.edn.code {:class         class
+                               :value         (or value "")
+                               :read-only     read-only?
+                               :spell-check   false
+                               :auto-complete "off"
+                               :rows          (or rows 12)
+                               :placeholder   placeholder
+                               :on-change     #(when on-change (on-change (.. % -target -value)))
+                               :on-key-down   (fn [e]
+                                                (when (and on-submit (apply-shortcut? e))
+                                                  (.preventDefault e)
+                                                  (on-submit (.. e -target -value))))}]))})))
+
 (defn- color-name [i] (str "Colour " (inc i)))
 
 (defn- script-status-line []
@@ -582,20 +664,18 @@
     (fn [code on-run]
       (let [text   (or @!draft code "")
             dirty? (and (some? @!draft) (not= @!draft code))
+            ;; reads the draft when called, so ⌘/Ctrl+Enter straight
+            ;; after typing runs what was typed
             run!   (fn []
-                     (when dirty? (on-run @!draft))
+                     (let [d @!draft]
+                       (when (and (some? d) (not= d code)) (on-run d)))
                      (reset! !draft nil))]
         [:<>
-         [:textarea.edn.code {:value         text
-                              :spell-check   false
-                              :auto-complete "off"
-                              :rows          13
-                              :placeholder   "(fn [{:keys [row]}] row)"
-                              :on-change     #(reset! !draft (.. % -target -value))
-                              :on-key-down   (fn [e]
-                                               (when (apply-shortcut? e)
-                                                 (.preventDefault e)
-                                                 (run!)))}]
+         [code-editor {:value       text
+                       :rows        13
+                       :placeholder "(fn [{:keys [row]}] row)"
+                       :on-change   #(reset! !draft %)
+                       :on-submit   (fn [text] (reset! !draft text) (run!))}]
          [:div.edn-actions
           [:button.primary {:disabled (not dirty?) :on-click run!} "Run"]
           [:button {:disabled (not dirty?) :on-click #(reset! !draft nil)} "Revert"]
@@ -834,27 +914,36 @@ Helpers: sin cos tan abs sqrt exp log pow
     [:section.wide
      [:h2 "Rules as EDN"]
      (when (and changing? (not editing?))
-       [:div.toolbar.edn-view
-        [:span.segmented
-         [:button {:class    (when live? "active")
-                   :title    "The rules with the script's and evolution's changes, as they are now"
-                   :on-click #(state/set-edn-view! :live)}
-          "In effect now"]
-         [:button {:class    (when-not live? "active")
-                   :title    "The rule map itself, without those changes; this is what Edit edits"
-                   :on-click #(state/set-edn-view! :rules)}
-          "Rule map"]]])
-     [:textarea.edn {:class         (when-not editing? "live")
-                     :value         text
-                     :read-only     (not editing?)
-                     :spell-check   false
-                     :auto-complete "off"
-                     :rows          15
-                     :on-change     #(when editing? (state/edit-text! (.. % -target -value)))
-                     :on-key-down   (fn [e]
-                                      (when (and editing? (apply-shortcut? e))
-                                        (.preventDefault e)
-                                        (state/apply-text!)))}]
+       [:<>
+        [:div.toolbar.edn-view
+         [:span.segmented
+          [:button {:class    (when live? "active")
+                    :on-click #(state/set-edn-view! :live)}
+           "Live values"]
+          [:button {:class    (when-not live? "active")
+                    :on-click #(state/set-edn-view! :rules)}
+           "Your settings"]]]
+        [:p.hint
+         (if live?
+           (str "What's running right now, with the "
+                (cond (and sc (:mean ev)) "script's and evolution's"
+                      sc                  "script's"
+                      :else               "evolution's")
+                " changes, updated as they happen.")
+           (str "The rules as you set them, before the "
+                (cond (and sc (:mean ev)) "script and evolution change"
+                      sc                  "script changes"
+                      :else               "evolution changes")
+                " them. Edit, links and saving use these."))]])
+     [code-editor {:class      (when-not editing? "live")
+                   :value      text
+                   :read-only? (not editing?)
+                   :rows       15
+                   :on-change  #(when editing? (state/edit-text! %))
+                   :on-submit  (fn [text]
+                                 (when editing?
+                                   (state/edit-text! text)
+                                   (state/apply-text!)))}]
      [:div.edn-actions
       (if editing?
         [:<>
@@ -865,12 +954,8 @@ Helpers: sin cos tan abs sqrt exp log pow
          "Edit"])
       [:span.edn-status
        (cond
-         live?          (str "In effect now, with "
-                             (cond (and sc (:mean ev)) "the script's and evolution's"
-                                   sc                  "the script's"
-                                   :else               "evolution's")
-                             " changes. Edit changes the rule map.")
-         (not editing?) "Live: follows the rules as they change."
+         live?          "Edit opens your settings for editing."
+         (not editing?) "Follows your settings as they change."
          (seq errors)   (str (count errors) (if (= 1 (count errors)) " problem" " problems")
                              " to fix before applying.")
          :else          "Editing, paused. Apply (⌘/Ctrl+Enter) or Cancel.")]]
@@ -961,7 +1046,7 @@ Helpers: sin cos tan abs sqrt exp log pow
 (defn tabs []
   (let [tab (:tab @state/app)]
     (into [:div.tabs]
-          (for [[id label] [[:controls "Controls"] [:evolution "Evolution"]
+          (for [[id label] [[:controls "World"] [:evolution "Evolution"]
                              [:transmutation "Transmutation"] [:script "Script"]
                              [:edn "Rules (EDN)"]]]
             [:button {:class    (when (= id tab) "active")
@@ -990,13 +1075,14 @@ Helpers: sin cos tan abs sqrt exp log pow
          [:span.evolving " · evolving, generation "
           (get-in @state/stats [:evolution :generation] 0)])])
     [toolbar]
+    [pinned]
     [tabs]]
    (case (:tab @state/app)
      :edn       [edn-tab]
      :evolution [evolution-tab]
      :transmutation [transmutation-tab]
      :script    [script-tab]
-     [controls-tab])])
+     [world-tab])])
 
 (defn show-panel-button []
   [:button.show-panel {:title      "Show controls (H)"

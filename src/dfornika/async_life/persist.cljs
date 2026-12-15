@@ -14,6 +14,8 @@
 
 (def ^:private sound-key "async-life/sound")
 
+(def ^:private pinned-key "async-life/pinned-open")
+
 ;; ---------------------------------------------------------------------------
 ;; localStorage
 
@@ -51,6 +53,18 @@
 (defn write-panel-open! [open?]
   (try
     (.setItem js/localStorage panel-key (str (boolean open?)))
+    (catch :default _ nil)))
+
+(defn read-pinned-open
+  "Whether the matrix and physics stayed open above the tabs (default true)."
+  []
+  (try
+    (not= "false" (.getItem js/localStorage pinned-key))
+    (catch :default _ true)))
+
+(defn write-pinned-open! [open?]
+  (try
+    (.setItem js/localStorage pinned-key (str (boolean open?)))
     (catch :default _ nil)))
 
 (defn read-sound

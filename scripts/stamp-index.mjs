@@ -9,8 +9,9 @@ const dir = "public";
 const js = readdirSync(`${dir}/js`);
 const main = js.find((f) => /^main\.[0-9A-Za-z]+\.js$/.test(f));
 const scripting = js.find((f) => /^scripting\.[0-9A-Za-z]+\.js$/.test(f));
-if (!main || !scripting) {
-  console.error("No hashed main and scripting files in public/js:", js);
+const editor = js.find((f) => /^editor\.[0-9A-Za-z]+\.js$/.test(f));
+if (!main || !scripting || !editor) {
+  console.error("No hashed main, scripting and editor files in public/js:", js);
   process.exit(1);
 }
 
@@ -27,4 +28,4 @@ if (!after.includes(main) || !after.includes(cssVersion)) {
   process.exit(1);
 }
 writeFileSync(page, after);
-console.log(`index.html now loads js/${main} and css/style.css?v=${cssVersion} (lazy module: ${scripting})`);
+console.log(`index.html now loads js/${main} and css/style.css?v=${cssVersion} (lazy modules: ${scripting}, ${editor})`);
