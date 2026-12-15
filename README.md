@@ -17,9 +17,44 @@ Live: https://dfornika.github.io/async-life/
   each particle as an additive-blended glow sprite in a `ParticleContainer`
   (WebGL). Trails come from painting a translucent rectangle over the last
   frame instead of clearing it.
-- **UI** (`ui.cljs`, `state.cljs`): Reagent 2 on React 19. The panel has
-  rule presets, a clickable attraction-matrix editor and sliders for the
-  world and the look.
+- **Rules as data** (`rules.cljs`): everything that shapes the simulation
+  is one EDN map. The panel's sliders and matrix grid edit that map, and
+  the simulation reads it every frame.
+- **UI** (`ui.cljs`, `state.cljs`, `persist.cljs`): Reagent 2 on React 19.
+  The Controls tab has rule generators, a clickable attraction-matrix
+  editor and sliders. The Rules (EDN) tab has a live editor for the whole
+  rule map, saved rule sets (kept in the browser), share links and
+  .edn files.
+
+## The rule map
+
+```clojure
+{:name    "Snakes"
+ :colors  ["#3db8f5" "#c43df5" "#f53d7a" "#f5c43d"]   ; one per type, 2 to 8
+ :matrix  [[ 1.00  0.20  0.00  0.00]                  ; row i: how type i
+           [ 0.00  1.00  0.20  0.00]                  ; reacts to type j,
+           [ 0.00  0.00  1.00  0.20]                  ; from -1 (push)
+           [ 0.20  0.00  0.00  1.00]]                 ; to 1 (pull)
+ :physics {:reach 0.1      ; interaction radius, as a fraction of the world
+           :inner 0.3      ; where universal repulsion ends, as a fraction of reach
+           :force 10
+           :friction 0.04  ; seconds for velocity to halve
+           :dt 0.02}
+ :world   {:particles 1500}
+ :look    {:trail 0.6 :glow 12}
+ :layers  {}}
+```
+
+Missing sections are filled with defaults, and the editor lists anything
+out of range before it lets you apply. A share link carries the whole map
+in the URL fragment (`#rules=...`), so it needs no server.
+
+`:layers` is reserved for optional dynamic rules layered on top of the
+matrix: one key per layer, such as `:drift` (the matrix wanders over
+time), `:evolution` (particles carry and mutate their own rules),
+`:energy` (food, birth and death) and `:transmutation` (colours convert
+on contact). None are implemented yet; a layer key is kept in the map,
+and the editor notes that it has no effect.
 
 ## Development
 

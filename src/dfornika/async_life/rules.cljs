@@ -1,0 +1,243 @@
+(ns dfornika.async-life.rules
+  "The whole ruleset as one EDN map.
+
+  A rule map looks like this:
+
+      {:name    \"Snakes\"
+       :colors  [\"#33b8ff\" \"#ff5c8a\" ...]   ; one per particle type, 2-8
+       :matrix  [[1.0 0.2 0.0] ...]          ; row i: how type i reacts to type j
+       :physics {:reach 0.1                   ; interaction radius, fraction of the world
+                 :inner 0.3                   ; where universal repulsion ends, fraction of reach
+                 :force 10.0
+                 :friction 0.04               ; seconds for velocity to halve
+                 :dt 0.02}
+       :world   {:particles 1500}
+       :look    {:trail 0.6 :glow 12}
+       :layers  {}}
+
+  `:layers` is where optional dynamic rules will go, one key per layer
+  (for example `:drift`, `:evolution`, `:energy`, `:transmutation`). None
+  are implemented yet: a layer key is kept in the map but has no effect,
+  and the editor says so.
+
+  Everything here is pure, so it's tested under node."
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]
+            [dfornika.async-life.palette :as palette]
+            [dfornika.async-life.sim :as sim]))
+
+;; ---------------------------------------------------------------------------
+;; Shape and limits
+
+(def defaults
+  {:name    "Untitled"
+   :physics {:reach 0.1 :inner 0.3 :force 10.0 :friction 0.04 :dt 0.02}
+   :world   {:particles 1500}
+   :look    {:trail 0.6 :glow 12}
+   :layers  {}})
+
+(def min-colors 2)
+(def max-colors 8)
+
+(def limits
+  "Allowed range for each numeric setting, by path."
+  {[:physics :reach]    [0.02 0.3]
+   [:physics :inner]    [0.05 0.9]
+   [:physics :force]    [0.0 50.0]
+   [:physics :friction] [0.001 1.0]
+   [:physics :dt]       [0.001 0.05]
+   [:world :particles]  [50 3000]
+   [:look :trail]       [0.0 0.95]
+   [:look :glow]        [2 40]})
+
+(def known-layers
+  "Dynamic layers that are implemented. Empty for now."
+  #{})
+
+(def planned-layers #{:drift :evolution :energy :transmutation})
+
+;; ---------------------------------------------------------------------------
+;; Building rule maps
+
+(defn round-to
+  "Round `v` to the nearest multiple of `step`, without float fuzz."
+  [v step]
+  (let [digits (max 0 (js/Math.ceil (- (js/Math.log10 step))))]
+    (js/parseFloat (.toFixed (* step (js/Math.round (/ v step))) digits))))
+
+(defn generate-matrix
+  "Attraction matrix from one of the `sim/presets` generators, rounded
+  to two decimals so it reads well as EDN."
+  [generator k]
+  (mapv (fn [row] (mapv #(round-to % 0.01) row))
+        (sim/matrix-preset generator k)))
+
+(defn generate
+  "A complete rule map using `generator` for the matrix. Settings that
+  aren't about the matrix or colours are taken from `base` when given."
+  ([generator k] (generate generator k defaults))
+  ([generator k base]
+   (let [label (some (fn [[id l]] (when (= id generator) l)) sim/presets)]
+     (merge defaults
+            (select-keys base [:physics :world :look :layers])
+            {:name   (or label "Random")
+             :colors (palette/colors k)
+             :matrix (generate-matrix generator k)}))))
+
+(defn color-count [rules] (count (:colors rules)))
+
+(defn sim-params
+  "The parameter map `sim/step!` expects."
+  [rules]
+  (let [{:keys [reach inner force friction dt]} (:physics rules)]
+    {:r-max              reach
+     :beta               inner
+     :force-factor       force
+     :friction-half-life friction
+     :dt                 dt}))
+
+(defn with-color-count
+  "Change the number of types: new colours and a new matrix of the right size."
+  [rules generator k]
+  (assoc rules
+         :colors (palette/colors k)
+         :matrix (generate-matrix generator k)))
+
+;; ---------------------------------------------------------------------------
+;; Validation
+
+(def ^:private hex-re #"^#[0-9a-fA-F]{6}$")
+
+(defn- number-in? [v [lo hi]]
+  (and (number? v) (js/isFinite v) (<= lo v hi)))
+
+(defn- fmt-path [path]
+  (str/join " " (map str path)))
+
+(defn- check-numbers [rules]
+  (for [[path lim] limits
+        :let [v (get-in rules path)]
+        :when (not (number-in? v lim))]
+    (str (fmt-path path) " should be a number from " (first lim) " to " (second lim)
+         (when (some? v) (str ", not " (pr-str v))))))
+
+(defn- check-colors [{:keys [colors]}]
+  (cond
+    (not (vector? colors))
+    [":colors should be a vector of \"#rrggbb\" strings"]
+
+    (not (<= min-colors (count colors) max-colors))
+    [(str ":colors should have " min-colors " to " max-colors " entries, not " (count colors))]
+
+    :else
+    (for [[i c] (map-indexed vector colors)
+          :when (not (and (string? c) (re-matches hex-re c)))]
+      (str ":colors entry " i " should look like \"#33b8ff\", not " (pr-str c)))))
+
+(defn- check-matrix [{:keys [matrix colors]}]
+  (let [k (count colors)]
+    (cond
+      (not (and (vector? matrix) (every? vector? matrix)))
+      [":matrix should be a vector of row vectors"]
+
+      (or (not= k (count matrix)) (not-every? #(= k (count %)) matrix))
+      [(str ":matrix should be " k "×" k ", one row and one column per colour")]
+
+      :else
+      (for [[i row] (map-indexed vector matrix)
+            [j v]   (map-indexed vector row)
+            :when (not (number-in? v [-1 1]))]
+        (str ":matrix row " i " column " j " should be a number from -1 to 1, not " (pr-str v))))))
+
+(defn- check-layers [{:keys [layers]}]
+  (if (map? layers)
+    []
+    [":layers should be a map"]))
+
+(defn- layer-warnings [{:keys [layers]}]
+  (when (map? layers)
+    (for [id (keys layers)
+          :when (not (contains? known-layers id))]
+      (if (contains? planned-layers id)
+        (str "Layer " (pr-str id) " isn't implemented yet, so it has no effect.")
+        (str "Unknown layer " (pr-str id) ", so it has no effect.")))))
+
+(defn validate
+  "Check a rule map. Missing sections are filled from `defaults` first.
+  Returns {:rules filled-in-map :errors [...] :warnings [...]}; the rules
+  can be used only when :errors is empty."
+  [rules]
+  (if-not (map? rules)
+    {:rules nil :errors ["The rules should be a map, {...}"] :warnings []}
+    (let [filled (merge-with (fn [d v] (if (and (map? d) (map? v)) (merge d v) v))
+                             defaults
+                             rules)
+          errors (vec (concat (check-colors filled)
+                              (when (vector? (:colors filled)) (check-matrix filled))
+                              (check-numbers filled)
+                              (check-layers filled)
+                              (when-not (string? (:name filled)) [":name should be a string"])))]
+      {:rules    (cond-> filled
+                   (number? (get-in filled [:world :particles]))
+                   (update-in [:world :particles] js/Math.round))
+       :errors   errors
+       :warnings (vec (layer-warnings filled))})))
+
+;; ---------------------------------------------------------------------------
+;; EDN in and out
+
+(defn parse
+  "Read EDN text and validate it. Adds a read error to :errors when the
+  text isn't valid EDN."
+  [text]
+  (let [result (try
+                 {:value (reader/read-string text)}
+                 (catch :default e
+                   {:error (str "Couldn't read the EDN: " (.-message e))}))]
+    (if (:error result)
+      {:rules nil :errors [(:error result)] :warnings []}
+      (validate (:value result)))))
+
+(defn- fmt-num [v]
+  (pr-str (round-to v 0.001)))
+
+(defn- fmt-cell [v]
+  (let [s (.toFixed (round-to v 0.01) 2)]
+    (if (neg? v) s (str " " s))))
+
+(defn- fmt-map
+  "One-line map with keys in the given order, then any others."
+  [m order]
+  (let [ks (concat (filter #(contains? m %) order)
+                   (sort (remove (set order) (keys m))))]
+    (str "{" (str/join " " (map (fn [k]
+                                  (let [v (get m k)]
+                                    (str (pr-str k) " " (if (number? v) (fmt-num v) (pr-str v)))))
+                                ks))
+         "}")))
+
+(defn format-edn
+  "Readable EDN for the editor: fixed key order, one matrix row per line,
+  colours four to a line."
+  [rules]
+  (let [{:keys [name colors matrix physics world look layers]} rules
+        color-lines (map #(str/join " " (map pr-str %)) (partition-all 4 colors))
+        rows        (map #(str "[" (str/join " " (map fmt-cell %)) "]") matrix)
+        known       #{:name :colors :matrix :physics :world :look :layers}
+        extra       (apply dissoc rules known)]
+    (str "{:name " (pr-str name) "\n"
+         " :colors [" (str/join "\n          " color-lines) "]\n"
+         " :matrix [" (str/join "\n          " rows) "]\n"
+         " :physics " (fmt-map physics [:reach :inner :force :friction :dt]) "\n"
+         " :world " (fmt-map world [:particles]) "\n"
+         " :look " (fmt-map look [:trail :glow]) "\n"
+         " :layers " (pr-str (or layers {}))
+         (apply str (for [[k v] (sort-by key extra)]
+                      (str "\n " (pr-str k) " " (pr-str v))))
+         "}")))
+
+(defn compact-edn
+  "Short single-line EDN, for sharing in a URL."
+  [rules]
+  (pr-str (-> rules
+              (update :matrix (fn [m] (mapv (fn [row] (mapv #(round-to % 0.01) row)) m))))))

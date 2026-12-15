@@ -1,0 +1,92 @@
+(ns dfornika.async-life.persist
+  "Browser storage for rule maps: localStorage, the page URL, files."
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]
+            [dfornika.async-life.rules :as rules]))
+
+(def ^:private storage-key "async-life/saved-rules")
+
+(def ^:private hash-prefix "#rules=")
+
+;; ---------------------------------------------------------------------------
+;; localStorage
+
+(defn read-saved
+  "Saved rule maps by name. Entries that no longer validate are dropped."
+  []
+  (try
+    (let [text  (.getItem js/localStorage storage-key)
+          saved (when text (reader/read-string text))]
+      (if (map? saved)
+        (into {}
+              (keep (fn [[k v]]
+                      (let [{:keys [errors] :as result} (rules/validate v)]
+                        (when (and (string? k) (empty? errors))
+                          [k (:rules result)]))))
+              saved)
+        {}))
+    (catch :default e
+      (js/console.warn "Couldn't read saved rules" e)
+      {})))
+
+(defn write-saved! [saved]
+  (try
+    (.setItem js/localStorage storage-key (pr-str saved))
+    (catch :default e
+      (js/console.warn "Couldn't save rules" e))))
+
+;; ---------------------------------------------------------------------------
+;; URL
+
+(defn share-url
+  "This page's address with the rules in the fragment."
+  [rs]
+  (str (.-origin js/location) (.-pathname js/location)
+       hash-prefix (js/encodeURIComponent (rules/compact-edn rs))))
+
+(defn show-url!
+  "Put `url` in the address bar without reloading or adding history."
+  [url]
+  (.replaceState js/history nil "" url))
+
+(defn url-rules-text
+  "EDN text from the page address, if it carries rules."
+  []
+  (let [h (.-hash js/location)]
+    (when (str/starts-with? h hash-prefix)
+      (try
+        (js/decodeURIComponent (subs h (count hash-prefix)))
+        (catch :default _ nil)))))
+
+(defn copy-text!
+  "Copy to the clipboard. Returns a promise."
+  [text]
+  (if-let [^js clipboard (.-clipboard js/navigator)]
+    (.writeText clipboard text)
+    (js/Promise.reject (js/Error. "No clipboard"))))
+
+;; ---------------------------------------------------------------------------
+;; Files
+
+(defn- file-name [rs]
+  (let [slug (-> (str (:name rs))
+                 str/lower-case
+                 (str/replace #"[^a-z0-9]+" "-")
+                 (str/replace #"^-+|-+$" ""))]
+    (str (if (str/blank? slug) "rules" slug) ".edn")))
+
+(defn download!
+  "Save the rules as a formatted .edn file."
+  [rs]
+  (let [blob (js/Blob. #js [(rules/format-edn rs)] #js {:type "application/edn"})
+        url  (js/URL.createObjectURL blob)
+        ^js a (js/document.createElement "a")]
+    (set! (.-href a) url)
+    (set! (.-download a) (file-name rs))
+    (.click a)
+    (js/setTimeout #(js/URL.revokeObjectURL url) 1000)))
+
+(defn read-file
+  "Promise of a File's text."
+  [^js file]
+  (.text file))

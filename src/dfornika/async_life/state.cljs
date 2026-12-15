@@ -1,76 +1,180 @@
 (ns dfornika.async-life.state
-  "App state: user settings in a Reagent atom, and the simulation world
-  (typed arrays, mutated in place) in a plain atom."
+  "App state. Everything the simulation does is driven by one rule map
+  (see `dfornika.async-life.rules`) at [:rules]. The rest is UI state.
+  The simulation world itself (typed arrays, mutated in place) lives in a
+  plain atom."
   (:require [reagent.core :as r]
+            [dfornika.async-life.persist :as persist]
+            [dfornika.async-life.rules :as rules]
             [dfornika.async-life.sim :as sim]))
 
-(defonce settings
-  (r/atom (merge sim/default-params
-                 {:running?      true
-                  :preset        :random
-                  :matrix        (sim/matrix-preset :random (:k sim/default-params))
-                  :trail         0.6
-                  :particle-size 12})))
+(defonce app
+  (r/atom {:running?  true
+           :tab       :controls
+           ;; which matrix generator "New rules" and the colour slider use
+           :generator :random
+           :rules     (rules/generate :random 6)
+           ;; EDN editor: when dirty, holds text that hasn't been applied
+           :editor    {:dirty? false :text ""}
+           ;; saved rule maps, by name (kept in localStorage)
+           :saved     {}
+           ;; short message shown under the share buttons
+           :notice    nil}))
 
 (defonce !world (atom nil))
 
 (defonce stats (r/atom {:fps 0}))
 
+(defn current-rules [] (:rules @app))
+
 (defn respawn!
   "Throw a fresh set of particles into the world."
   []
-  (let [{:keys [n k matrix]} @settings]
-    (reset! !world (-> (sim/make-world n k)
-                       (sim/set-matrix! matrix)))))
+  (let [rs (current-rules)]
+    (reset! !world (-> (sim/make-world (get-in rs [:world :particles])
+                                       (rules/color-count rs))
+                       (sim/set-matrix! (:matrix rs))))))
 
-(defn set-param! [k v]
-  (swap! settings assoc k v))
+;; ---------------------------------------------------------------------------
+;; Changing the rules
 
-(defn toggle-running! []
-  (swap! settings update :running? not))
+(defn set-rule!
+  "Set one value in the rule map, e.g. (set-rule! [:physics :reach] 0.12)."
+  [path v]
+  (swap! app assoc-in (into [:rules] path) v))
+
+(defn set-rules!
+  "Replace the whole rule map. It should already be validated."
+  [rs]
+  (swap! app assoc :rules rs))
 
 (defn new-rules!
-  "New attraction matrix from `preset` (default: the current one)."
-  ([] (new-rules! (:preset @settings)))
-  ([preset]
-   (swap! settings (fn [s]
-                     (assoc s
-                            :preset preset
-                            :matrix (sim/matrix-preset preset (:k s)))))))
+  "New colours and matrix from `generator` (default: the last one used),
+  keeping physics, world and look."
+  ([] (new-rules! (:generator @app)))
+  ([generator]
+   (swap! app (fn [s]
+                (assoc s
+                       :generator generator
+                       :rules (rules/generate generator
+                                              (rules/color-count (:rules s))
+                                              (:rules s)))))))
 
 (defn set-colors!
   "Change the number of particle types. Needs a new matrix of the right size."
   [k]
-  (swap! settings (fn [s]
-                    (assoc s
-                           :k k
-                           :matrix (sim/matrix-preset (:preset s) k)))))
-
-(defn- clamp-unit [v]
-  (-> v (max -1.0) (min 1.0)))
-
-(defn- round-to [v step]
-  (* step (js/Math.round (/ v step))))
+  (swap! app (fn [s] (update s :rules rules/with-color-count (:generator s) k))))
 
 (defn nudge-cell!
   "Add `delta` to how strongly type i reacts to type j."
   [i j delta]
-  (swap! settings update-in [:matrix i j]
-         (fn [v] (clamp-unit (round-to (+ v delta) 0.1)))))
+  (swap! app update-in [:rules :matrix i j]
+         (fn [v] (-> (rules/round-to (+ v delta) 0.1) (max -1.0) (min 1.0)))))
 
 (defn zero-cell! [i j]
-  (swap! settings assoc-in [:matrix i j] 0.0))
+  (swap! app assoc-in [:rules :matrix i j] 0.0))
 
-(defn- on-settings-change [_ _ old new]
-  (cond
-    (or (not= (:n old) (:n new))
-        (not= (:k old) (:k new)))
-    (respawn!)
+;; ---------------------------------------------------------------------------
+;; UI state
 
-    (not= (:matrix old) (:matrix new))
-    (some-> @!world (sim/set-matrix! (:matrix new)))))
+(defn toggle-running! []
+  (swap! app update :running? not))
+
+(defn set-tab! [tab]
+  (swap! app assoc :tab tab))
+
+(defn notify!
+  "Show a short message for a few seconds."
+  [msg]
+  (swap! app assoc :notice msg)
+  (js/setTimeout #(swap! app (fn [s] (if (= msg (:notice s)) (assoc s :notice nil) s)))
+                 4000))
+
+;; ---------------------------------------------------------------------------
+;; EDN editor
+
+(defn edit-text! [text]
+  (swap! app assoc :editor {:dirty? true :text text}))
+
+(defn revert-text! []
+  (swap! app assoc :editor {:dirty? false :text ""}))
+
+(defn apply-text!
+  "Apply the editor's text if it reads and validates. Returns the parse
+  result either way."
+  []
+  (let [result (rules/parse (get-in @app [:editor :text]))]
+    (when (empty? (:errors result))
+      (swap! app assoc
+             :rules (:rules result)
+             :editor {:dirty? false :text ""}))
+    result))
+
+;; ---------------------------------------------------------------------------
+;; Saving and sharing
+
+(defn save-current!
+  "Save the current rules under `name`, and rename them to match."
+  [name]
+  (let [rs (assoc (current-rules) :name name)]
+    (swap! app (fn [s] (-> s
+                           (assoc :rules rs)
+                           (assoc-in [:saved name] rs))))
+    (persist/write-saved! (:saved @app))
+    (notify! (str "Saved \"" name "\""))))
+
+(defn load-saved! [name]
+  (when-let [rs (get-in @app [:saved name])]
+    (set-rules! rs)
+    (revert-text!)))
+
+(defn delete-saved! [name]
+  (swap! app update :saved dissoc name)
+  (persist/write-saved! (:saved @app)))
+
+(defn share! []
+  (let [url (persist/share-url (current-rules))]
+    (persist/show-url! url)
+    (-> (persist/copy-text! url)
+        (.then #(notify! "Link copied. Anyone who opens it gets these rules."))
+        (.catch #(notify! "Couldn't copy, but the link is now in the address bar.")))))
+
+(defn load-from-url!
+  "If the page address carries rules, use them. If they don't validate,
+  put them in the editor so the problems are visible."
+  []
+  (when-let [text (persist/url-rules-text)]
+    (let [{:keys [errors] :as result} (rules/parse text)]
+      (if (empty? errors)
+        (do (set-rules! (:rules result))
+            (revert-text!))
+        (do (swap! app assoc
+                   :tab :edn
+                   :editor {:dirty? true :text text})
+            (notify! "The rules in this link have problems; see the editor."))))))
+
+;; ---------------------------------------------------------------------------
+;; Keeping the world in step with the rules
+
+(defn- on-change [_ _ old new]
+  (let [ro (:rules old)
+        rn (:rules new)]
+    (cond
+      (or (not= (get-in ro [:world :particles]) (get-in rn [:world :particles]))
+          (not= (rules/color-count ro) (rules/color-count rn)))
+      (respawn!)
+
+      (not= (:matrix ro) (:matrix rn))
+      (some-> @!world (sim/set-matrix! (:matrix rn))))))
+
+(defonce ^:private started? (atom false))
 
 (defn init! []
-  (add-watch settings ::sync on-settings-change)
+  (add-watch app ::sync on-change)
+  (when-not @started?
+    (reset! started? true)
+    (swap! app assoc :saved (persist/read-saved))
+    (load-from-url!)
+    (.addEventListener js/window "hashchange" #(load-from-url!)))
   (when-not @!world
     (respawn!)))
