@@ -18,6 +18,11 @@
            :panel-open? true
            ;; the population chart over the canvas (C toggles it)
            :chart?    true
+           ;; what dragging on the canvas does: :pan the view, :grab
+           ;; particles, or :add particles of the brush colour
+           :tool      :pan
+           ;; brush radius in screen pixels, and the colour :add sprays
+           :brush     {:size 40 :color 0}
            :tab       :controls
            ;; which matrix generator "New rules" and the colour slider use
            :generator :random
@@ -33,6 +38,11 @@
 
 ;; particles per colour over time, for the chart (see history.cljs)
 (defonce !history (r/atom []))
+
+;; particles held by the grab tool, and where the pointer is:
+;; {:held (brush/grab ...) :x :y :vx :vy :t}, in world units. Not reactive:
+;; it changes on every pointer move and only the frame loop reads it.
+(defonce !grab (atom nil))
 
 (defonce stats (r/atom {:fps 0}))
 
@@ -51,6 +61,7 @@
         ;; keep the current shape so the new world fits the canvas at once
         aspect (if-let [w @!world] (/ (sim/width w) (sim/height w)) 1.0)]
     (reset! !history [])
+    (reset! !grab nil)
     (reset! !world (-> (sim/make-world (get-in rs [:world :particles])
                                        (rules/color-count rs)
                                        aspect)
@@ -141,6 +152,16 @@
 
 (defn toggle-running! []
   (swap! app update :running? not))
+
+(defn set-tool! [tool]
+  (reset! !grab nil)
+  (swap! app assoc :tool tool))
+
+(defn set-brush-size! [px]
+  (swap! app assoc-in [:brush :size] px))
+
+(defn set-brush-color! [i]
+  (swap! app assoc-in [:brush :color] i))
 
 (defn toggle-chart! []
   (swap! app update :chart? not))
@@ -246,14 +267,18 @@
         (and el (.-isContentEditable el)))))
 
 (defn- on-key-down
-  "H shows or hides the panel, C the population chart. Ignored while typing
-  or with modifier keys."
+  "H shows or hides the panel, C the population chart; G picks the grab
+  tool, A the add tool, Escape goes back to moving the view. Ignored while
+  typing or with modifier keys."
   [^js e]
   (when-let [action (and (not (or (.-metaKey e) (.-ctrlKey e) (.-altKey e)))
                          (not (typing? e))
                          (case (some-> (.-key e) .toLowerCase)
                            "h" toggle-panel!
                            "c" toggle-chart!
+                           "g" #(set-tool! (if (= :grab (:tool @app)) :pan :grab))
+                           "a" #(set-tool! (if (= :add (:tool @app)) :pan :add))
+                           "escape" #(set-tool! :pan)
                            nil))]
     (.preventDefault e)
     (action)))

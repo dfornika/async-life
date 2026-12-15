@@ -42,8 +42,47 @@ html, body {
 
 .stage canvas { display: block; }
 
-.stage { cursor: grab; touch-action: none; }
+.stage { cursor: grab; touch-action: none; overflow: hidden; }
 .stage.dragging { cursor: grabbing; }
+.tool-grab .stage, .tool-add .stage { cursor: crosshair; }
+
+/* The brush circle that follows the pointer with the Grab and Add tools. */
+.brush-ring {
+  display: none;
+  position: absolute;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.brush-ring.adding { border-style: dashed; }
+
+/* Tool picker over the top-left corner of the canvas. */
+.tools {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(14, 15, 24, 0.7);
+  font-size: 12px;
+}
+.tool-buttons { display: flex; gap: 4px; }
+.tool-buttons button { padding: 3px 9px; font-size: 12px; }
+.brush-size { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.brush-size input { width: 110px; accent-color: var(--accent); }
+.brush-colors { display: flex; flex-wrap: wrap; gap: 4px; max-width: 170px; }
+.swatch-button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: 0 0 6px currentColor;
+}
+.swatch-button.active { border-color: #fff; }
 
 /* Shown over the canvas while zoomed or panned. */
 .reset-view {

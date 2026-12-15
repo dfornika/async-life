@@ -33,6 +33,12 @@ Live: https://dfornika.github.io/async-life/
 - **Zoom and pan** (`view.cljs`): scroll on the canvas to zoom toward the
   cursor (up to 20×), drag to pan (the world wraps, so there is no edge),
   and double-click or press "Reset view" to see the whole world again.
+- **Brush** (`brush.cljs`): tools over the top-left corner of the
+  canvas. Grab (G) picks up the particles under the brush circle and drags
+  them; letting go mid-drag throws them. Add (A) sprays new particles of a
+  chosen colour, up to 6000 in all. Move (Esc) is the default, where
+  dragging pans. Right- or middle-dragging always pans, and the brush size
+  is in screen pixels, so it works at any zoom.
 - **Population chart** (`history.cljs`): a stacked chart over the canvas
   of each colour's share of the particles over the last 100 seconds of
   simulated time, sampled every quarter second, so booms and extinctions
