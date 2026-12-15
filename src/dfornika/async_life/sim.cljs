@@ -236,6 +236,34 @@
         (aset matrix (+ (* i k) j) (double (get-in m [i j] 0.0)))))
     (reset-genes! world)))
 
+(defn shift-matrix!
+  "Change the world's matrix to `m` (vector of vectors) without restarting
+  evolution: every genome moves by the change in its type's row, so evolved
+  differences between particles survive. Without evolution, genomes simply
+  become the new rows."
+  [world m]
+  (let [{:keys [n k types matrix genes]} world
+        delta (js/Float32Array. (* k k))]
+    (dotimes [i k]
+      (dotimes [j k]
+        (let [idx (+ (* i k) j)
+              v   (double (get-in m [i j] 0.0))]
+          (aset delta idx (- v (aget matrix idx)))
+          (aset matrix idx v))))
+    (dotimes [i n]
+      (let [row (* k (aget types i))
+            gi  (* k i)]
+        (dotimes [c k]
+          (let [g (+ (aget genes (+ gi c)) (aget delta (+ row c)))]
+            (aset genes (+ gi c) (-> g (max -1.0) (min 1.0)))))))
+    world))
+
+(defn matrix-of
+  "The world's current matrix as a vector of rows."
+  [world]
+  (let [{:keys [k matrix]} world]
+    (mapv (fn [i] (mapv #(aget matrix (+ (* i k) %)) (range k))) (range k))))
+
 ;; ---------------------------------------------------------------------------
 ;; Forces
 

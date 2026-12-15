@@ -1,6 +1,8 @@
 {:source-paths ["src" "test"]
 
- :dependencies [[reagent "2.0.1"]]
+ :dependencies [[reagent "2.0.1"]
+                ;; the interpreter behind rules as ClojureScript functions
+                [org.babashka/sci "0.15.60"]]
 
  :dev-http {8080 "public"}
 
@@ -9,7 +11,12 @@
          :output-dir "public/js"
          ;; relative, so the page also works under /async-life/ on GitHub Pages
          :asset-path "js"
-         :modules    {:main {:init-fn dfornika.async-life/init}}}
+         ;; SCI is big, so it lives in its own module, fetched only when a
+         ;; script is turned on
+         :module-loader true
+         :modules    {:main      {:init-fn dfornika.async-life/init}
+                      :scripting {:entries    [dfornika.async-life.scripting]
+                                  :depends-on #{:main}}}}
 
   :test {:target    :node-test
          :output-to "out/node-tests.js"

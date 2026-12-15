@@ -117,6 +117,31 @@ genome. This keeps colours from dying out for good: one that loses
 everywhere still gets a trickle of new members. With the "clear" table,
 spontaneous switches are the only changes.
 
+**Script** (the Script tab, or the `:script` key): rules as a
+ClojureScript function.
+
+```clojure
+:layers {:script {:every 0.1   ; seconds of simulated time between calls
+                  :code "(fn [{:keys [t k base]}]
+  {:matrix (mmap #(* % (cos (* tau (/ t 40)))) base)})"}}
+```
+
+The function is called a few times a second, not once per pair of
+particles, with the time, the matrix, the transmutation table and how
+many particles each colour has. It returns any of `:matrix`, `:table`,
+`:rate`, `:spontaneous` and `:physics` to use until its next call, and
+`:state` to be handed back next time. A new matrix shifts every genome by
+the same amount, so it works with evolution. The tab has seven examples
+(Drift, Breathe, Chase wheel, Seasons, Rescue the rare, Mob the leader,
+Heartbeat), a live view of the matrix the script is using, and a list of
+the inputs, outputs and helpers. `src/dfornika/async_life/script.cljs`
+documents them in full.
+
+The code runs in [SCI](https://github.com/babashka/sci), a Clojure
+interpreter, sandboxed: no JavaScript, page or network access, since rule
+maps travel in share links. SCI is a separate build module that the page
+fetches only when a script is turned on, so it costs nothing otherwise.
+
 Planned layers: `:drift` (the matrix wanders over time) and `:energy`
 (food, birth and death). Their keys are kept in the map, and the editor
 notes that they have no effect yet.

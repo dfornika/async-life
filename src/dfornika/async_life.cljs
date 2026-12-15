@@ -4,6 +4,7 @@
             [dfornika.async-life.history :as history]
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
+            [dfornika.async-life.script-runtime :as script-rt]
             [dfornika.async-life.sim :as sim]
             [dfornika.async-life.state :as state]
             [dfornika.async-life.ui :as ui]))
@@ -29,17 +30,17 @@
 (defn- advance!
   "Step the world for one frame at `speed`. Up to 1, one step with the time
   step scaled down, so slow motion stays smooth. Above 1, whole extra
-  steps at the normal time step."
+  steps at the normal time step. Returns the simulated seconds that passed."
   [world params speed]
   (cond
-    (<= speed 0.0) nil
+    (<= speed 0.0) 0.0
     (<= speed 1.0) (do (sim/step! world (update params :dt * speed))
-                       (sample-population! world (* speed (:dt params))))
+                       (* speed (:dt params)))
     :else (let [owed  (+ @!step-debt speed)
                 steps (js/Math.floor owed)]
             (reset! !step-debt (- owed steps))
             (dotimes [_ steps] (sim/step! world params))
-            (sample-population! world (* steps (:dt params))))))
+            (* steps (:dt params)))))
 
 (defn tick!
   "One animation frame: step the physics, then draw. Both read the
@@ -51,8 +52,14 @@
       ;; keep the world the same shape as the canvas
       (when-let [a (render/aspect)]
         (sim/reshape! world a))
+      ;; a script (if any) adjusts the rules and the matrix as time passes
+      (script-rt/sync! world rs)
       (when running?
-        (advance! world (rules/sim-params rs) (or speed 1.0)))
+        (let [sim-dt (advance! world (rules/sim-params (script-rt/effective-rules rs))
+                               (or speed 1.0))]
+          (when (pos? sim-dt)
+            (sample-population! world sim-dt)
+            (script-rt/run-due! world rs sim-dt))))
       ;; particles held by the grab tool follow the pointer, even when
       ;; paused, and stop when the pointer has stopped
       (when-let [{:keys [held x y vx vy t]} @state/!grab]
@@ -67,7 +74,11 @@
                           {:generation (sim/generation world)
                            :mean       (sim/mean-genomes world)})
              ;; particles per colour, which transmutation changes
-             :counts (when world (sim/type-counts world))))))
+             :counts (when world (sim/type-counts world))
+             ;; the matrix a script is using right now, for the Script tab
+             :script (when (and world (script-rt/running?))
+                       {:matrix (sim/matrix-of world)
+                        :t      (script-rt/clock)})))))
 
 (defn mount! []
   (rdomc/render @root [ui/app]))
