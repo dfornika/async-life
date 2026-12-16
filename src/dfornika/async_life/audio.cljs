@@ -50,7 +50,8 @@
         (set! (.. master -gain -value) 0)
         (.connect master comp)
         (.connect comp (.-destination ctx))
-        (reset! !a {:ctx ctx :master master :pending [] :next-step nil :level 0})
+        (reset! !a {:ctx ctx :master master :pending [] :beat {:index 0}
+                    :next-step nil :level 0})
         ctx))))
 
 (defn- running-ctx? []
@@ -134,11 +135,12 @@
 
 (defn update!
   "Collect the colour changes since the last call and schedule the
-  pulse's steps up to `lookahead` ahead. `running?` false (paused) lets
-  the pending changes fade without playing."
-  [world running?]
+  pulse's steps up to `lookahead` ahead, with `groove` (0..1, see
+  `sound/feel`). `running?` false (paused) lets the pending changes fade
+  without playing."
+  [world running? groove]
   (when (and world (= :playing @!status) (running-ctx?))
-    (let [{:keys [^js ctx pending next-step last-call flush?]} @!a
+    (let [{:keys [^js ctx pending beat next-step last-call flush?]} @!a
           changes (sim/take-changes! world)
           pending (if (and changes (not flush?)) (sound/add-changes pending changes) pending)
           t-now   (now ctx)
@@ -148,10 +150,11 @@
           ;; after a long gap (a hidden tab), start again from now
           start   (if (and next-step (> next-step (- t-now 0.05))) next-step (+ t-now 0.05))]
       (swap! !a assoc :flush? false :last-call t-now)
-      (loop [t start pending pending]
+      (loop [t start pending pending beat (or beat {:index 0})]
         (if (< t (+ t-now (min ahead 2)))
-          (let [{:keys [notes pending]} (sound/step pending rand)]
+          (let [{:keys [notes pending beat]} (sound/groove-step pending beat groove rand)]
             (when running?
-              (doseq [note notes] (note! t note)))
-            (recur (+ t sound/step-seconds) pending))
-          (swap! !a assoc :pending pending :next-step t))))))
+              (doseq [{:keys [delay] :as note} notes]
+                (note! (+ t (or delay 0)) note)))
+            (recur (+ t sound/step-seconds) pending beat))
+          (swap! !a assoc :pending pending :beat beat :next-step t))))))

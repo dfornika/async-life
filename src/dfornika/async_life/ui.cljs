@@ -324,7 +324,7 @@
 (defn sound-controls
   "Sound on/off (M) and volume. Off by default."
   []
-  (let [{:keys [on? volume]} (:sound @state/app)
+  (let [{:keys [on? volume groove]} (:sound @state/app)
         status @audio/!status]
     [:<>
      [:label.check
@@ -341,6 +341,15 @@
                 :step      0.05
                 :fmt       #(str (js/Math.round (* 100 %)) "%")
                 :on-change state/set-volume!}])
+     (when on?
+       [slider {:label     "Groove"
+                :value     (or groove 0.5)
+                :min       0
+                :max       1
+                :step      0.05
+                :fmt       #(cond (zero? %) "straight"
+                                  :else     (str (js/Math.round (* 100 %)) "%"))
+                :on-change state/set-groove!}])
      (case status
        :waiting     [:p.hint "Sound starts with your next click or key press."]
        :unsupported [:p.hint "This browser can't play the sound."]

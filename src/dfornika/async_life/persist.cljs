@@ -67,21 +67,32 @@
     (.setItem js/localStorage pinned-key (str (boolean open?)))
     (catch :default _ nil)))
 
-(defn read-sound
-  "Whether sound was on last time, and its volume. Off by default."
-  []
-  (let [default {:on? false :volume 0.4}]
-    (try
-      (let [[on v] (some-> (.getItem js/localStorage sound-key) (.split ":"))
-            v      (js/parseFloat v)]
-        (if on
-          {:on? (= on "on") :volume (if (js/isFinite v) (-> v (max 0) (min 1)) 0.4)}
-          default))
-      (catch :default _ default))))
+(defn- unit
+  "`s` parsed as a number in 0..1, or `default`."
+  [s default]
+  (let [v (js/parseFloat s)]
+    (if (js/isFinite v) (-> v (max 0) (min 1)) default)))
 
-(defn write-sound! [{:keys [on? volume]}]
+(defn parse-sound
+  "Sound settings from their stored text \"on:0.4:0.5\" (on or off,
+  volume, groove); missing parts get defaults. Off by default."
+  [text]
+  (let [[on v g] (some-> text (.split ":"))]
+    {:on?    (= on "on")
+     :volume (unit v 0.4)
+     :groove (unit g 0.5)}))
+
+(defn read-sound
+  "Whether sound was on last time, its volume and groove."
+  []
   (try
-    (.setItem js/localStorage sound-key (str (if on? "on" "off") ":" volume))
+    (parse-sound (.getItem js/localStorage sound-key))
+    (catch :default _ (parse-sound nil))))
+
+(defn write-sound! [{:keys [on? volume groove]}]
+  (try
+    (.setItem js/localStorage sound-key
+              (str (if on? "on" "off") ":" volume ":" (or groove 0.5)))
     (catch :default _ nil)))
 
 (defn read-panel-width

@@ -10,7 +10,13 @@
   a major pentatonic scale, sometimes an octave up, panned to where the
   changes happened, in that colour's own timbre. Pending counts fade from
   step to step, so the music follows what's happening now. A still world
-  is silent; a busy one plinks along.")
+  is silent; a busy one plinks along.
+
+  The groove (0 straight .. 1 loose) keeps the pulse from sounding
+  mechanical: off-beats swing late, every note drifts a little in time,
+  some steps rest and let the notes pile onto the next one, a note now and
+  then rings twice, and an accent pattern that changes from bar to bar
+  makes some steps louder and likelier to play.")
 
 (def base-freq
   "The lowest colour's tone, in Hz (A3)."
@@ -118,3 +124,83 @@
         {:wave "triangle" :decay 1.4 :bell 0.15}
         {:wave "sine"     :decay 0.8 :bell 0.4}]
        (mod i 5)))
+
+;; ---------------------------------------------------------------------------
+;; Groove
+
+(def default-groove 0.5)
+
+(def bar-steps
+  "Steps in a bar: the accent pattern repeats over this many."
+  8)
+
+(def accent-patterns
+  "Accented steps (1) in a bar of eighth notes. A new one is picked for
+  each bar, so the stress moves around: straight, a few syncopated ones
+  (3+3+2 and friends) and some sparse ones."
+  [[1 0 0 0 1 0 0 0]
+   [1 0 0 1 0 0 1 0]
+   [1 0 0 1 0 0 0 1]
+   [0 0 1 0 0 1 0 1]
+   [1 0 1 0 0 1 0 0]
+   [0 1 0 0 1 0 1 0]
+   [1 0 0 0 0 0 1 0]])
+
+(defn feel
+  "How step number `index` of the pulse lands, for a `groove` 0..1.
+  `pattern` is the bar's accent pattern (nil picks one); `rand` gives
+  uniform numbers in [0, 1). Returns
+  {:offset seconds late (or early) :rest? :accent loudness factor
+   :pattern for the next step}.
+  Groove 0 is a straight, even pulse with no rests."
+  [{:keys [index pattern]} groove rand]
+  (let [g       (clamp (or groove 0) 0 1)
+        pos     (mod index bar-steps)
+        pattern (if (or (nil? pattern) (zero? pos))
+                  (nth accent-patterns (min (dec (count accent-patterns))
+                                            (js/Math.floor (* (rand) (count accent-patterns)))))
+                  pattern)
+        accent? (= 1 (nth pattern pos))
+        ;; off-beats late: up to a triplet feel (a third of a step)
+        swing   (if (odd? index) (* g 0.33 step-seconds) 0)
+        jitter  (* g 0.03 (- (* 2 (rand)) 1))
+        rest?   (and (not accent?) (< (rand) (* g 0.3)))]
+    {:offset  (max (- (* 0.5 step-seconds)) (+ swing jitter))
+     :rest?   rest?
+     :accent  (+ 1 (* g (if accent? 0.35 -0.2)))
+     :pattern pattern}))
+
+(defn decorate
+  "Apply a step's `feel` to its `notes`: accent the loudness, add each
+  note a few milliseconds of its own drift, and now and then (more with
+  more groove) ring a note twice, the echo half a step later and softer.
+  Notes get :delay, seconds after the step's own time."
+  [notes {:keys [offset accent]} groove rand]
+  (let [g (clamp (or groove 0) 0 1)]
+    (into []
+          (mapcat (fn [{:keys [loudness] :as note}]
+                    (let [delay (max 0 (+ offset (* g 0.012 (rand))))
+                          note  (assoc note
+                                       :delay delay
+                                       :loudness (clamp (* loudness accent) 0 1))]
+                      (if (< (rand) (* g 0.15))
+                        [note (assoc note
+                                     :delay (+ delay (* 0.5 step-seconds))
+                                     :loudness (* 0.55 (:loudness note)))]
+                        [note]))))
+          notes)))
+
+(defn groove-step
+  "One step of the pulse with the groove: `beat` is {:index :pattern}
+  (start with {:index 0}). On a rest nothing plays and the pending notes
+  wait, unfaded, for the next step. Returns {:notes (with :delay)
+  :pending :beat}."
+  [pending beat groove rand]
+  (let [{:keys [rest? pattern] :as f} (feel beat groove rand)
+        beat' {:index (inc (:index beat 0)) :pattern pattern}]
+    (if rest?
+      {:notes [] :pending pending :beat beat'}
+      (let [{:keys [notes pending]} (step pending rand)]
+        {:notes   (decorate notes f groove rand)
+         :pending pending
+         :beat    beat'}))))

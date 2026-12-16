@@ -1,5 +1,6 @@
 (ns dfornika.async-life.sound-test
   (:require [cljs.test :refer [deftest is testing]]
+            [dfornika.async-life.persist :as persist]
             [dfornika.async-life.sim :as sim]
             [dfornika.async-life.sound :as sound]))
 
@@ -62,3 +63,47 @@
       (is (pos? (reduce + (keep :n ch))))
       (is (every? #(<= 0 (:x %) 1) (remove nil? ch))))
     (is (every? nil? (sim/take-changes! w)) "taking them resets the count")))
+
+(deftest groove
+  (testing "groove 0 is a straight pulse: on time, no rests, no echoes, even loudness"
+    (dotimes [i 16]
+      (let [f (sound/feel {:index i} 0 rand)]
+        (is (= 0 (:offset f)))
+        (is (false? (:rest? f)))
+        (is (= 1 (:accent f)))))
+    (let [notes [{:color 0 :loudness 0.5} {:color 1 :loudness 0.7}]]
+      (is (= [{:color 0 :loudness 0.5 :delay 0} {:color 1 :loudness 0.7 :delay 0}]
+             (sound/decorate notes {:offset 0 :accent 1} 0 rand)))))
+  (testing "with groove, off-beats swing late and every step stays within half a step"
+    (let [fs (map #(sound/feel {:index % :pattern [1 0 0 1 0 0 1 0]} 1 (constantly 0.5)) (range 1 8))]
+      (is (every? #(< (js/Math.abs (:offset %)) (* 0.5 sound/step-seconds)) fs))
+      (is (pos? (:offset (first fs))) "step 1 is late")
+      (is (zero? (:offset (second fs))) "step 2 is on time")))
+  (testing "accented steps are louder and never rest; others are softer"
+    (let [acc (sound/feel {:index 3 :pattern [1 0 0 1 0 0 1 0]} 1 (constantly 0))
+          off (sound/feel {:index 2 :pattern [1 0 0 1 0 0 1 0]} 1 (constantly 0))]
+      (is (> (:accent acc) 1))
+      (is (false? (:rest? acc)))
+      (is (< (:accent off) 1))
+      (is (true? (:rest? off)) "an unaccented step can rest")))
+  (testing "a new accent pattern each bar"
+    (is (some #{(:pattern (sound/feel {:index 8 :pattern [9]} 0.5 (constantly 0.99)))}
+              sound/accent-patterns)))
+  (testing "a rest keeps the pending notes for the next step"
+    (let [p [{:n 8 :x 0.5}]
+          {:keys [notes pending beat]} (sound/groove-step p {:index 2 :pattern [1 0 0 1 0 0 1 0]}
+                                                          1 (constantly 0))]
+      (is (empty? notes))
+      (is (= p pending))
+      (is (= 3 (:index beat)))))
+  (testing "echoes ring half a step later and softer"
+    (let [notes (sound/decorate [{:color 2 :loudness 0.8}] {:offset 0.01 :accent 1} 1 (constantly 0))]
+      (is (= 2 (count notes)))
+      (is (= (+ (:delay (first notes)) (* 0.5 sound/step-seconds)) (:delay (second notes))))
+      (is (< (:loudness (second notes)) (:loudness (first notes)))))))
+
+(deftest stored-settings
+  (is (= {:on? false :volume 0.4 :groove 0.5} (persist/parse-sound nil)))
+  (is (= {:on? true :volume 0.7 :groove 0.5} (persist/parse-sound "on:0.7")) "older text, no groove")
+  (is (= {:on? true :volume 0.7 :groove 0.2} (persist/parse-sound "on:0.7:0.2")))
+  (is (= {:on? false :volume 1 :groove 0} (persist/parse-sound "off:9:-1")) "kept in 0..1"))
