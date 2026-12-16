@@ -250,6 +250,25 @@
 ;; ---------------------------------------------------------------------------
 ;; Controls tab
 
+(defn group
+  "A titled group of controls that folds away with a click on its title;
+  folded groups stay folded next time."
+  [id title & body]
+  (let [open? (not (contains? (:folded @state/app) id))]
+    (into [:div.group {:class (when-not open? "folded")}
+           [:h2 [:button.group-title {:on-click      #(state/toggle-group! id)
+                                      :aria-expanded open?
+                                      :title         (if open? "Fold away" "Show")}
+                 [:span.chevron (if open? "▾" "▸")] title]]]
+          (when open? body))))
+
+(defn fold-section
+  "A panel section that is one foldable `group`. Opts: :id, :title,
+  :wide? (spans the panel's columns)."
+  [{:keys [id title wide?]} & body]
+  [:section {:class (when wide? "wide")}
+   (into [group id title] body)])
+
 (defn slider
   "A range input bound to `path` in the rule map, or to `value` and
   `on-change` when given."
@@ -275,42 +294,56 @@
                  (str "rgba(80, 230, 140, " (js/Math.abs v) ")")
                  (str "rgba(255, 70, 110, " (js/Math.abs v) ")"))})
 
+(defn live-matrix
+  "What the world is using now, when a running script or evolution has
+  moved it away from your settings (see `script/live-matrix`)."
+  []
+  (script/live-matrix (state/current-rules) @state/stats))
+
+(defn- moved? [live saved] (> (js/Math.abs (- live saved)) 0.05))
+
 (defn matrix-editor
-  "The attraction matrix, clickable. `compact?` makes the cells smaller
-  and leaves out the hint."
-  [& [compact?]]
+  "The one attraction matrix. Each cell shows the value in effect: your
+  setting, or what a running script or evolution has made of it, with
+  your setting small in the corner where they differ. Clicking changes
+  your setting."
+  []
   (let [{:keys [colors matrix]} (state/current-rules)
+        live   (:matrix (live-matrix))
         k      (count colors)
         swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
                                              :color      (nth colors i)}}])]
-    [:div
-     (into [:div.matrix {:class (when compact? "compact")
-                         :style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
-            [:div.corner]]
-           (concat
-            (map swatch (range k))
-            (mapcat
-             (fn [i]
-               (cons
-                (swatch i)
-                (for [j (range k)
-                      :let [v (get-in matrix [i j])]]
-                  [:button.cell
-                   {:style           (cell-style v)
-                    :title           (str "Attraction " (.toFixed v 2))
-                    :on-click        (fn [e]
-                                       (if (.-shiftKey e)
-                                         (state/zero-cell! i j)
-                                         (state/nudge-cell! i j 0.2)))
-                    :on-context-menu (fn [e]
-                                       (.preventDefault e)
-                                       (state/nudge-cell! i j -0.2))}
-                   (.toFixed v 1)])))
-             (range k))))
-     (when-not compact?
-       [:p.hint
-        "Row: how that colour reacts to each column. Green pulls, red pushes. "
-        "Click +, right-click −, shift-click 0."])]))
+    (into [:div.matrix.compact {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
+           [:div.corner]]
+          (concat
+           (map swatch (range k))
+           (mapcat
+            (fn [i]
+              (cons
+               (swatch i)
+               (for [j (range k)
+                     :let [saved (get-in matrix [i j])
+                           v     (if live (get-in live [i j] saved) saved)
+                           diff? (and live (moved? v saved))]]
+                 [:button.cell
+                  {:class           (when diff? "moved")
+                   :style           (cell-style v)
+                   :title           (if live
+                                      (str "Now " (.toFixed v 2) ", your setting "
+                                           (.toFixed saved 2)
+                                           ". Click +, right-click −, shift-click 0 "
+                                           "change your setting.")
+                                      (str "Attraction " (.toFixed v 2)))
+                   :on-click        (fn [e]
+                                      (if (.-shiftKey e)
+                                        (state/zero-cell! i j)
+                                        (state/nudge-cell! i j 0.2)))
+                   :on-context-menu (fn [e]
+                                      (.preventDefault e)
+                                      (state/nudge-cell! i j -0.2))}
+                  (.toFixed v 1)
+                  (when diff? [:span.saved-value (.toFixed saved 1)])])))
+            (range k))))))
 
 (defn generators []
   (let [current (:generator @state/app)]
@@ -375,40 +408,44 @@
                              :title (if open? "Fold the matrix and physics away" "Show the matrix and physics")}
       [:span.chevron (if open? "▾" "▸")] " Matrix and physics"]
      (when open?
-       [:div.pinned-body
-        [:div.pinned-matrix
-         [matrix-editor true]
-         [:p.hint "Each row reacts to each column: green pulls, red pushes. "
-          "Click +, right-click −, shift-click 0."]]
-        [:div.pinned-sliders
-         [physics-sliders]]])]))
+       (let [{:keys [by]} (live-matrix)]
+         [:div.pinned-body
+          [:div.pinned-matrix
+           (when by [:p.live-label "Live: " by " running"])
+           [matrix-editor]
+           [:p.hint
+            (if by
+              "Showing what's in effect now; small corner numbers are your settings, which clicks change."
+              "Row reacts to column: green pulls, red pushes. Click +, right-click −, shift-click 0.")]]
+          [:div.pinned-sliders
+           [physics-sliders]]]))]))
 
 (defn world-tab []
   [:<>
    [:section
-    [:h2 "New rules"]
-    [generators]
-    [:h2 "World"]
-    [slider {:label "Particles" :path [:world :particles] :min 200 :max 3000 :step 100}]
-    [slider {:label     "Colours"
-             :value     (rules/color-count (state/current-rules))
-             :min       rules/min-colors
-             :max       rules/max-colors
-             :step      1
-             :on-change state/set-colors!}]]
+    [group :new-rules "New rules"
+     [generators]]
+    [group :world "World"
+     [slider {:label "Particles" :path [:world :particles] :min 200 :max 3000 :step 100}]
+     [slider {:label     "Colours"
+              :value     (rules/color-count (state/current-rules))
+              :min       rules/min-colors
+              :max       rules/max-colors
+              :step      1
+              :on-change state/set-colors!}]]]
    [:section
-    [:h2 "Look and sound"]
-    [slider {:label "Trails" :path [:look :trail] :min 0 :max 0.95 :step 0.05
-             :fmt (fmt-fixed 2)}]
-    [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]
-    [:label.check
-     [:input {:type      "checkbox"
-              :checked   (boolean (:chart? @state/app))
-              :on-change state/toggle-chart!}]
-     " Population chart (C)"]
-    [sound-controls]
-    [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to "
-     "reset. Grab (G) drags particles, Add (A) sprays new ones."]]])
+    [group :look "Look and sound"
+     [slider {:label "Trails" :path [:look :trail] :min 0 :max 0.95 :step 0.05
+              :fmt (fmt-fixed 2)}]
+     [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]
+     [:label.check
+      [:input {:type      "checkbox"
+               :checked   (boolean (:chart? @state/app))
+               :on-change state/toggle-chart!}]
+      " Population chart (C)"]
+     [sound-controls]
+     [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to "
+     "reset. Grab (G) drags particles, Add (A) sprays new ones."]]]])
 
 ;; ---------------------------------------------------------------------------
 ;; Evolution tab
@@ -424,10 +461,22 @@
                       :on-click #(state/set-rule! [:layers :evolution :fitness] id)}
              label]))))
 
+(defn evolution-status []
+  (let [{:keys [colors]} (state/current-rules)
+        {:keys [generation mean]} (:evolution @state/stats)]
+    (when (and mean (= (count colors) (count mean)))
+      [:<>
+       [:p.generation "Generation " generation]
+       [:p.hint "The matrix at the top shows each colour's average genome "
+        "while evolution runs, with your starting values in the corners."]
+       [:div.toolbar
+        [:button {:on-click state/keep-evolved!
+                  :title    "Make the evolved averages your matrix, so you can save or share them"}
+         "Keep evolved rules"]]])))
+
 (defn evolution-settings []
   (let [on? (some? (rules/evolution (state/current-rules)))]
-    [:section
-     [:h2 "Evolution"]
+    [fold-section {:id :evolution :title "Evolution"}
      [:p.hint
       "Each particle carries its own copy of its colour's row of the matrix. "
       "Every so often the least fit of each colour are replaced by mutated "
@@ -445,54 +494,16 @@
         [slider {:label "Select every" :path [:layers :evolution :interval]
                  :min 0.2 :max 5 :step 0.1 :fmt #(str (.toFixed % 1) " s")}]
         [slider {:label "Replaced each time" :path [:layers :evolution :replace]
-                 :min 0.01 :max 0.25 :step 0.01 :fmt fmt-percent}]])]))
+                 :min 0.01 :max 0.25 :step 0.01 :fmt fmt-percent}]
+        [evolution-status]])]))
 
 (defn- change-style [delta]
   ;; outline cells that moved away from the starting matrix
   (let [a (min 1 (* 2 (js/Math.abs delta)))]
     {:box-shadow (str "inset 0 0 0 2px rgba(255, 255, 255, " a ")")}))
 
-(defn evolved-matrix []
-  (let [{:keys [colors matrix]} (state/current-rules)
-        {:keys [generation mean]} (:evolution @state/stats)
-        k      (count colors)
-        swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
-                                             :color      (nth colors i)}}])]
-    [:section
-     [:h2 "Evolved rules"]
-     (if-not (and mean (= k (count mean)))
-       [:p.hint "Turn on evolution to watch the rules change. The average "
-        "genome of each colour shows here, next to where it started."]
-       [:<>
-        [:p.generation "Generation " generation]
-        (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
-               [:div.corner]]
-              (concat
-               (map swatch (range k))
-               (mapcat
-                (fn [i]
-                  (cons
-                   (swatch i)
-                   (for [j (range k)
-                         :let [v     (get-in mean [i j])
-                               start (get-in matrix [i j])]]
-                     [:div.cell.readonly
-                      {:style (merge (cell-style v) (change-style (- v start)))
-                       :title (str "Started at " (.toFixed start 2)
-                                   ", now " (.toFixed v 2) " on average")}
-                      (.toFixed v 1)])))
-                (range k))))
-        [:p.hint "Average of each colour's genomes. A white outline means it "
-         "moved away from the starting rules."]
-        [:div.toolbar
-         [:button {:on-click state/keep-evolved!
-                   :title    "Make these the matrix, so you can save or share them"}
-          "Keep evolved rules"]]])]))
-
 (defn evolution-tab []
-  [:<>
-   [evolution-settings]
-   [evolved-matrix]])
+  [evolution-settings])
 
 ;; ---------------------------------------------------------------------------
 ;; Transmutation tab
@@ -514,8 +525,7 @@
 
 (defn transmutation-settings []
   (let [on? (some? (rules/transmutation (state/current-rules)))]
-    [:section
-     [:h2 "Transmutation"]
+    [fold-section {:id :transmutation :title "Transmutation"}
      [:p.hint
       "When two colours touch, one can turn into the other, taking the "
       "toucher's genome with it. The table says which colours convert which."]
@@ -550,8 +560,7 @@
         swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
                                              :color      (nth colors i)}}])]
     (when (and table (= k (count table)))
-      [:section
-       [:h2 "Conversion table"]
+      [fold-section {:id :conversion :title "Conversion table"}
        (into [:div.presets]
              (for [[id label title] rules/table-patterns]
                [:button {:title title :on-click #(state/fill-table! id)} label]))
@@ -575,10 +584,10 @@
                         :on-click        (fn [e]
                                            (if (.-shiftKey e)
                                              (state/zero-table-cell! i j)
-                                             (state/nudge-table-cell! i j 0.25)))
+                                             (state/nudge-table-cell! i j 0.1)))
                         :on-context-menu (fn [e]
                                            (.preventDefault e)
-                                           (state/nudge-table-cell! i j -0.25))}
+                                           (state/nudge-table-cell! i j -0.1))}
                        (if (zero? v) "" (.toFixed v 2))]))))
                (range k))))
        [:p.hint
@@ -714,7 +723,7 @@
                      (reset! !draft nil))]
         [:<>
          [code-editor {:value       text
-                       :rows        13
+                       :rows        10
                        :placeholder "(fn [{:keys [row]}] row)"
                        :on-change   #(reset! !draft %)
                        :on-submit   (fn [text] (reset! !draft text) (run!))}]
@@ -772,8 +781,7 @@
         mode  (or (:mode layer) :whole)
         code  (:code layer)
         {:keys [warnings]} @script-rt/!status]
-    [:section.wide
-     [:h2 "Rules as ClojureScript"]
+    [fold-section {:id :script :title "Rules as ClojureScript" :wide? true}
      [:p.hint
       "A function, run every so often (not for every particle), that "
       "gets the time and how many particles each colour has, and returns "
@@ -854,17 +862,15 @@
   physics and transmutation settings, and the transmutation table, each
   next to the rule map's own value."
   []
-  (let [{:keys [colors matrix] :as rs} (state/current-rules)
+  (let [{:keys [colors] :as rs} (state/current-rules)
         {live :matrix out :out} (:script @state/stats)
         k     (count colors)
         fmt   (fn [v d] (if (number? v) (.toFixed v d) "off"))]
-    [:section
-     [:h2 "What the script is using now"]
+    [fold-section {:id :script-now :title "What the script is using now"}
      (if-not (and live (= k (count live)))
        [:p.hint "While a script runs, the matrix and settings it's using show here."]
        [:<>
-        [readonly-matrix colors live matrix]
-        [:p.hint "A white outline means the script moved it away from the matrix."]
+        [:p.hint "The matrix it's using shows at the top, with your settings in the corners."]
         (into [:table.settings-now
                [:thead [:tr [:th] [:th "Rules"] [:th "Now"]]]]
               [(into [:tbody]
@@ -1117,8 +1123,9 @@ Helpers: sin cos tan abs sqrt exp log pow
          [:span.evolving " · evolving, generation "
           (get-in @state/stats [:evolution :generation] 0)])])
     [toolbar]
-    [pinned]
-    [tabs]]
+    [pinned]]
+   ;; outside the header so it can stick to the top while the panel scrolls
+   [tabs]
    (let [tab (:tab @state/app)]
      ;; keyed by tab, so a tab that failed gets a fresh try when you come back
      ^{:key tab}

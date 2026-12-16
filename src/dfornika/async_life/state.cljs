@@ -20,6 +20,8 @@
            :panel-open? true
            ;; the matrix and physics above the tabs, open or folded
            :pinned-open? true
+           ;; ids of the groups folded away in the panel (kept in localStorage)
+           :folded    #{}
            ;; the population chart over the canvas (C toggles it)
            :chart?    true
            ;; what dragging on the canvas does: :pan the view, :grab
@@ -219,6 +221,12 @@
     (swap! app assoc :panel-width w)
     (when save? (persist/write-panel-width! w))))
 
+(defn toggle-group!
+  "Fold or unfold the panel group `id`; remembered for next time."
+  [id]
+  (swap! app update :folded (fn [s] (let [s (or s #{})] (if (s id) (disj s id) (conj s id)))))
+  (persist/write-folded! (:folded @app)))
+
 (defn toggle-pinned! []
   (swap! app update :pinned-open? not)
   (persist/write-pinned-open! (:pinned-open? @app)))
@@ -387,7 +395,8 @@
            :panel-open? (persist/read-panel-open)
            :panel-width (persist/read-panel-width)
            :sound (persist/read-sound)
-           :pinned-open? (persist/read-pinned-open))
+           :pinned-open? (persist/read-pinned-open)
+           :folded (persist/read-folded))
     (load-from-url!)
     (.addEventListener js/window "hashchange" #(load-from-url!))
     ;; look the handler up each time so hot reload picks up edits
