@@ -24,7 +24,12 @@ Live: https://dfornika.github.io/async-life/
 - **UI** (`ui.cljs`, `state.cljs`, `persist.cljs`): Reagent 2 on React 19.
   The clickable attraction matrix and the force, friction and reach
   sliders sit above the tabs, so they stay in view on every tab (they
-  fold away to one line). The World tab has rule generators, the
+  fold away to one line). It is the only matrix in the panel: while a
+  script or evolution is running it shows what's in effect, with your own
+  setting small in the corner of each cell they've moved, and clicks
+  change your settings. The tab bar stays at the top while the panel
+  scrolls, and each group of controls folds away from its title (folded
+  groups stay folded next time). The World tab has rule generators, the
   particle and colour counts, and the look and sound settings. The
   Rules (EDN) tab shows the whole rule map in a code editor
   (CodeMirror, with Clojure syntax colours and bracket matching, loaded
@@ -102,9 +107,9 @@ matrix, which is what it actually uses. Fitness builds up between
 selections (neighbours within reach, neighbours of its own colour, or
 distance moved). At each selection, within every colour, the least fit
 are replaced by copies of the fittest with small random mutations, born
-beside their parent. Colour counts never change. The Evolution tab shows
-the average genome of each colour against the starting matrix, and "Keep
-evolved rules" makes that average the new matrix so it can be saved or
+beside their parent. Colour counts never change. While it runs, the matrix
+above the tabs shows the average genome of each colour, with the starting
+values in the corners, and "Keep evolved rules" on the Evolution tab makes that average the new matrix so it can be saved or
 shared. Changing the matrix restarts evolution from it.
 
 **Transmutation** (the Transmutation tab, or the `:transmutation` key):

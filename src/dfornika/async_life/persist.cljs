@@ -55,6 +55,23 @@
     (.setItem js/localStorage panel-key (str (boolean open?)))
     (catch :default _ nil)))
 
+(def ^:private folded-key "async-life/folded")
+
+(defn read-folded
+  "Ids (keywords) of the panel groups folded away last time."
+  []
+  (try
+    (->> (str/split (or (.getItem js/localStorage folded-key) "") #",")
+         (remove str/blank?)
+         (map keyword)
+         set)
+    (catch :default _ #{})))
+
+(defn write-folded! [ids]
+  (try
+    (.setItem js/localStorage folded-key (str/join "," (map name (sort ids))))
+    (catch :default _ nil)))
+
 (defn read-pinned-open
   "Whether the matrix and physics stayed open above the tabs (default true)."
   []

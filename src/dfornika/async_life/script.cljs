@@ -461,3 +461,23 @@
                  (ok matrix)  matrix)]
     (cond-> (apply-to-rules rules (or out {}))
       m (assoc :matrix (mapv (fn [row] (mapv #(clamp % -1 1) row)) m)))))
+
+(defn live-matrix
+  "The matrix the world is using now, when a running script or evolution
+  has taken over from the rule map's: {:matrix m :by label}, else nil.
+  `stats` holds :script {:matrix :out} and :evolution {:mean}, as the
+  render loop collects them; a layer that's off in `rules` is ignored.
+  Reckoned by `in-effect`, like the Rules tab's Live values, so the two
+  always agree."
+  [rules {sc :script ev :evolution}]
+  (let [k   (count (:colors rules))
+        ok? (fn [m] (and (sequential? m) (= k (count m))))
+        sm  (when (:script (:layers rules)) (:matrix sc))
+        em  (when (:evolution (:layers rules)) (:mean ev))]
+    (when (or (ok? sm) (ok? em))
+      {:matrix (:matrix (in-effect rules {:out     (when (ok? sm) (:out sc))
+                                          :matrix  sm
+                                          :evolved em}))
+       :by     (cond (and (ok? sm) (ok? em)) "script and evolution"
+                     (ok? em)                "evolution"
+                     :else                   "script")})))

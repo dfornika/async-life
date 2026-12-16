@@ -195,3 +195,26 @@
       (is (= [[0.5 0 0] [0 0.5 0] [0 0 1]] (:matrix (script/in-effect rs {:matrix m :evolved ev})))))
     (testing "a matrix of the wrong size is ignored"
       (is (= (:matrix rs) (:matrix (script/in-effect rs {:matrix [[1]]})))))))
+
+(deftest one-live-matrix
+  (let [base (-> (rules/generate :random 2) (assoc :matrix [[0.1 0.2] [0.3 0.4]]))
+        sm   [[1 0] [0 1]]
+        em   [[0.5 0.5] [0.5 0.5]]]
+    (testing "nothing running: no live matrix, the cells show your settings"
+      (is (nil? (script/live-matrix base {})))
+      (is (nil? (script/live-matrix base {:script {:matrix sm} :evolution {:mean em}}))
+          "stale numbers from layers that are off are ignored"))
+    (testing "a script alone"
+      (let [rs (assoc-in base [:layers :script] {:code "" :every 0.1})]
+        (is (= {:matrix sm :by "script"} (script/live-matrix rs {:script {:matrix sm}})))))
+    (testing "evolution's averages win, as on the Rules tab"
+      (let [rs (-> base
+                   (assoc-in [:layers :script] {:code "" :every 0.1})
+                   (assoc-in [:layers :evolution] {:mutation 0.05}))
+            lm (script/live-matrix rs {:script {:matrix sm} :evolution {:mean em}})]
+        (is (= em (:matrix lm)))
+        (is (= "script and evolution" (:by lm)))
+        (is (= (:matrix lm) (:matrix (script/in-effect rs {:matrix sm :evolved em}))))))
+    (testing "a matrix of the wrong size (colours just changed) is ignored"
+      (let [rs (assoc-in base [:layers :script] {:code "" :every 0.1})]
+        (is (nil? (script/live-matrix rs {:script {:matrix [[1]]}})))))))
