@@ -452,6 +452,19 @@
                       :on-click #(state/set-rule! [:layers :evolution :fitness] id)}
              label]))))
 
+(defn evolution-status []
+  (let [{:keys [colors]} (state/current-rules)
+        {:keys [generation mean]} (:evolution @state/stats)]
+    (when (and mean (= (count colors) (count mean)))
+      [:<>
+       [:p.generation "Generation " generation]
+       [:p.hint "The matrix at the top shows each colour's average genome "
+        "while evolution runs, with your starting values in the corners."]
+       [:div.toolbar
+        [:button {:on-click state/keep-evolved!
+                  :title    "Make the evolved averages your matrix, so you can save or share them"}
+         "Keep evolved rules"]]])))
+
 (defn evolution-settings []
   (let [on? (some? (rules/evolution (state/current-rules)))]
     [fold-section {:id :evolution :title "Evolution"}
@@ -479,19 +492,6 @@
   ;; outline cells that moved away from the starting matrix
   (let [a (min 1 (* 2 (js/Math.abs delta)))]
     {:box-shadow (str "inset 0 0 0 2px rgba(255, 255, 255, " a ")")}))
-
-(defn evolution-status []
-  (let [{:keys [colors]} (state/current-rules)
-        {:keys [generation mean]} (:evolution @state/stats)]
-    (when (and mean (= (count colors) (count mean)))
-      [:<>
-       [:p.generation "Generation " generation]
-       [:p.hint "The matrix at the top shows each colour's average genome "
-        "while evolution runs, with your starting values in the corners."]
-       [:div.toolbar
-        [:button {:on-click state/keep-evolved!
-                  :title    "Make the evolved averages your matrix, so you can save or share them"}
-         "Keep evolved rules"]]])))
 
 (defn evolution-tab []
   [evolution-settings])
