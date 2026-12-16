@@ -53,61 +53,89 @@
   ;; marks changes made by `set-value!`, so they don't call :on-change
   (.define Annotation))
 
+(defn- read-only-ext [read-only?]
+  (.of (.-readOnly EditorState) (boolean read-only?)))
+
+(defn extensions
+  "Everything the editor is made of. `ro` is the Compartment that holds
+  the read-only setting; `!handlers` an atom of :on-change and
+  :on-submit. Kept apart from `mount!` so the tests can build an editor
+  state in Node, where there is no DOM."
+  [{:keys [read-only? min-height max-height]} ^js ro !handlers]
+  (let [submit   #js {:key "Mod-Enter"
+                      :run (fn [^js view]
+                             (when-let [f (:on-submit @!handlers)]
+                               (f (.. view -state -doc toString)))
+                             true)}
+        size     (.theme EditorView
+                         (clj->js {"&"            {:minHeight (or min-height "180px")
+                                                   :maxHeight (or max-height "420px")}
+                                   ".cm-scroller" {:overflow "auto"}}))
+        listener (.. EditorView -updateListener
+                     (of (fn [^js u]
+                           (when (and (.-docChanged u)
+                                      ;; skip changes `set-value!` made
+                                      (not (some (fn [^js tr] (.annotation tr external))
+                                                 (.-transactions u))))
+                             (when-let [f (:on-change @!handlers)]
+                               (f (.. u -state -doc toString)))))))]
+    #js [(history)
+         (drawSelection)
+         (highlightActiveLine)
+         (indentOnInput)
+         (bracketMatching)
+         (syntaxHighlighting highlight)
+         (clojure)
+         (.of keymap (.concat #js [submit indentWithTab] defaultKeymap historyKeymap))
+         ;; already an extension, not a facet: no `.of`
+         (.-lineWrapping EditorView)
+         (.of ro (read-only-ext read-only?))
+         theme
+         size
+         listener]))
+
+(defn create-state
+  "A fresh editor state holding `value`."
+  [{:keys [value] :as opts} ro !handlers]
+  (.create EditorState #js {:doc        (or value "")
+                            :extensions (extensions opts ro !handlers)}))
+
+(defn value-tx
+  "The transaction that makes the text `value`, or nil if it already is."
+  [^js state value]
+  (let [doc (.. state -doc toString)]
+    (when (not= doc (or value ""))
+      #js {:changes     #js {:from 0 :to (.-length doc) :insert (or value "")}
+           :annotations (.of external true)})))
+
+(defn read-only-tx
+  "The transaction that sets read-only on or off."
+  [^js ro read-only?]
+  #js {:effects (.reconfigure ro (read-only-ext read-only?))})
+
 (defn mount!
   "Put an editor in DOM element `el`. Options: :value, :read-only?,
   :min-height (CSS), :max-height (CSS), :on-change (gets the text),
   :on-submit (⌘/Ctrl+Enter). Returns an object for `set-value!`,
   `set-read-only!`, `set-handlers!` and `destroy!`."
-  [^js el {:keys [value read-only? min-height max-height] :as opts}]
+  [^js el opts]
   (let [!handlers (atom (select-keys opts [:on-change :on-submit]))
         ro        (Compartment.)
-        submit    #js {:key "Mod-Enter"
-                       :run (fn [^js view]
-                              (when-let [f (:on-submit @!handlers)]
-                                (f (.. view -state -doc toString)))
-                              true)}
-        size      (.theme EditorView
-                          (clj->js {"&"            {:minHeight (or min-height "180px")
-                                                    :maxHeight (or max-height "420px")}
-                                    ".cm-scroller" {:overflow "auto"}}))
-        listener  (.. EditorView -updateListener
-                      (of (fn [^js u]
-                            (when (and (.-docChanged u)
-                                       ;; skip changes `set-value!` made
-                                       (not (some (fn [^js tr] (.annotation tr external)) (.-transactions u))))
-                              (when-let [f (:on-change @!handlers)]
-                                (f (.. u -state -doc toString)))))))
-        state     (.create EditorState
-                           #js {:doc        (or value "")
-                                :extensions #js [(history)
-                                                 (drawSelection)
-                                                 (highlightActiveLine)
-                                                 (indentOnInput)
-                                                 (bracketMatching)
-                                                 (syntaxHighlighting highlight)
-                                                 (clojure)
-                                                 (.of keymap (.concat #js [submit indentWithTab]
-                                                                      defaultKeymap historyKeymap))
-                                                 (.of (.-lineWrapping EditorView) true)
-                                                 (.of ro (.of (.-readOnly EditorState) (boolean read-only?)))
-                                                 theme
-                                                 size
-                                                 listener]})
-        view      (EditorView. #js {:state state :parent el})]
+        view      (EditorView. #js {:state  (create-state opts ro !handlers)
+                                    :parent el})]
     #js {:view view :ro ro :handlers !handlers}))
 
 (defn set-value!
   "Replace the text, unless it's already `value`."
   [^js ed value]
-  (let [^js view (.-view ed)
-        doc      (.. view -state -doc toString)]
-    (when (not= doc value)
-      (.dispatch view #js {:changes     #js {:from 0 :to (.-length doc) :insert (or value "")}
-                           :annotations (.of external true)}))))
+  (let [^js view (.-view ed)]
+    (when-let [tx (value-tx (.-state view) value)]
+      (.dispatch view tx))))
 
 (defn set-read-only! [^js ed read-only?]
-  (.dispatch (.-view ed)
-             #js {:effects (.reconfigure (.-ro ed) (.of (.-readOnly EditorState) (boolean read-only?)))}))
+  (let [^js view (.-view ed)]
+    (when (not= (boolean read-only?) (.. view -state -readOnly))
+      (.dispatch view (read-only-tx (.-ro ed) read-only?)))))
 
 (defn set-handlers!
   "Swap in new :on-change and :on-submit functions (they close over

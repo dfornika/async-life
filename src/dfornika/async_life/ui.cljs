@@ -590,57 +590,90 @@
 (def ^:private editor-api
   (lazy/loadable dfornika.async-life.editor/api))
 
-(defn code-editor
-  "A code editor: CodeMirror (syntax colours, matching brackets) once its
-  module has loaded, a plain textarea until then or if it can't load.
-  Props: :value, :read-only?, :on-change (gets the text), :on-submit
-  (⌘/Ctrl+Enter), :rows (height), :placeholder."
+(defn- plain-editor
+  "The textarea `code-editor` falls back to."
+  [{:keys [value read-only? on-change on-submit rows placeholder class]}]
+  [:textarea.edn.code {:class         class
+                       :value         (or value "")
+                       :read-only     read-only?
+                       :spell-check   false
+                       :auto-complete "off"
+                       :rows          (or rows 12)
+                       :placeholder   placeholder
+                       :on-change     #(when on-change (on-change (.. % -target -value)))
+                       :on-key-down   (fn [e]
+                                        (when (and on-submit (apply-shortcut? e))
+                                          (.preventDefault e)
+                                          (on-submit (.. e -target -value))))}])
+
+(defn error-boundary
+  "Shows `child`, or `fallback` once anything under `child` throws while
+  rendering or updating, so one broken part can't blank the page."
+  [_fallback _child]
+  (let [!error (r/atom nil)]
+    (r/create-class
+     {:display-name                 "error-boundary"
+      :get-derived-state-from-error (fn [e] (reset! !error e) #js {})
+      :component-did-catch          (fn [_ e _info]
+                                      (js/console.warn "Part of the panel failed; showing a simpler version" e))
+      :reagent-render               (fn [fallback child]
+                                      (if @!error fallback child))})))
+
+(defn- cm-editor
+  "CodeMirror once its module has loaded; the plain textarea until then,
+  if it can't load, or if it fails."
   [_]
-  (let [!ready (r/atom (lazy/ready? editor-api))
-        !el    (atom nil)
-        !ed    (atom nil)
-        sync!  (fn [this]
-                 (let [{:keys [value read-only? on-change on-submit rows]} (r/props this)
-                       api (when @!ready @editor-api)]
-                   (when (and api @!el)
-                     (if-let [ed @!ed]
-                       (do ((:set-handlers! api) ed {:on-change on-change :on-submit on-submit})
-                           ((:set-read-only! api) ed read-only?)
-                           ((:set-value! api) ed (or value "")))
-                       (reset! !ed ((:mount! api) @!el
-                                    {:value      (or value "")
-                                     :read-only? read-only?
-                                     :on-change  on-change
-                                     :on-submit  on-submit
-                                     :min-height (str (* 1.45 12.5 (or rows 12)) "px")}))))))]
+  (let [!ready  (r/atom (lazy/ready? editor-api))
+        !failed (r/atom false)
+        !el     (atom nil)
+        !ed     (atom nil)
+        drop!   (fn []
+                  (when-let [ed @!ed]
+                    (reset! !ed nil)
+                    (try ((:destroy! @editor-api) ed) (catch :default _ nil))))
+        sync!   (fn [this]
+                  (let [{:keys [value read-only? on-change on-submit rows]} (r/props this)
+                        api (when (and @!ready (not @!failed)) @editor-api)]
+                    (when (and api @!el)
+                      (try
+                        (if-let [ed @!ed]
+                          (do ((:set-handlers! api) ed {:on-change on-change :on-submit on-submit})
+                              ((:set-read-only! api) ed read-only?)
+                              ((:set-value! api) ed (or value "")))
+                          (reset! !ed ((:mount! api) @!el
+                                       {:value      (or value "")
+                                        :read-only? read-only?
+                                        :on-change  on-change
+                                        :on-submit  on-submit
+                                        :min-height (str (* 1.45 12.5 (or rows 12)) "px")})))
+                        (catch :default e
+                          (js/console.warn "The code editor failed; using a plain one" e)
+                          (drop!)
+                          (reset! !failed true))))))]
     (when-not @!ready
       (-> (lazy/load editor-api)
           (.then #(reset! !ready true))
-          (.catch #(js/console.warn "The code editor didn't load; using a plain one" %))))
+          (.catch (fn [e]
+                    (js/console.warn "The code editor didn't load; using a plain one" e)
+                    (reset! !failed true)))))
     (r/create-class
      {:display-name           "code-editor"
       :component-did-mount    sync!
       :component-did-update   sync!
-      :component-will-unmount (fn [_]
-                                (when-let [ed @!ed]
-                                  ((:destroy! @editor-api) ed)
-                                  (reset! !ed nil)))
+      :component-will-unmount (fn [_] (drop!))
       :reagent-render
-      (fn [{:keys [value read-only? on-change on-submit rows placeholder class]}]
-        (if @!ready
+      (fn [{:keys [class] :as props}]
+        (if (and @!ready (not @!failed))
           [:div.code-editor {:class class :ref #(reset! !el %)}]
-          [:textarea.edn.code {:class         class
-                               :value         (or value "")
-                               :read-only     read-only?
-                               :spell-check   false
-                               :auto-complete "off"
-                               :rows          (or rows 12)
-                               :placeholder   placeholder
-                               :on-change     #(when on-change (on-change (.. % -target -value)))
-                               :on-key-down   (fn [e]
-                                                (when (and on-submit (apply-shortcut? e))
-                                                  (.preventDefault e)
-                                                  (on-submit (.. e -target -value))))}]))})))
+          [plain-editor props]))})))
+
+(defn code-editor
+  "A code editor: CodeMirror (syntax colours, matching brackets) once its
+  module has loaded, a plain textarea until then or if anything about it
+  fails. Props: :value, :read-only?, :on-change (gets the text),
+  :on-submit (⌘/Ctrl+Enter), :rows (height), :placeholder, :class."
+  [props]
+  [error-boundary [plain-editor props] [cm-editor props]])
 
 (defn- color-name [i] (str "Colour " (inc i)))
 
@@ -1077,12 +1110,18 @@ Helpers: sin cos tan abs sqrt exp log pow
     [toolbar]
     [pinned]
     [tabs]]
-   (case (:tab @state/app)
-     :edn       [edn-tab]
-     :evolution [evolution-tab]
-     :transmutation [transmutation-tab]
-     :script    [script-tab]
-     [world-tab])])
+   (let [tab (:tab @state/app)]
+     ;; keyed by tab, so a tab that failed gets a fresh try when you come back
+     ^{:key tab}
+     [error-boundary
+      [:p.hint.error "This tab hit an error (details in the browser console). "
+       "The simulation keeps running; try another tab and come back."]
+      (case tab
+        :edn           [edn-tab]
+        :evolution     [evolution-tab]
+        :transmutation [transmutation-tab]
+        :script        [script-tab]
+        [world-tab])])])
 
 (defn show-panel-button []
   [:button.show-panel {:title      "Show controls (H)"
