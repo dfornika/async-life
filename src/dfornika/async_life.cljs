@@ -69,7 +69,8 @@
       (render/draw! world rs @state/!view (:ids (:held @state/!grab))))
     ;; the sound follows the world a few times a second
     (when (zero? (mod @!frame 6))
-      (audio/update! world (and running? (pos? (or speed 1.0)))))
+      (audio/update! world (and running? (pos? (or speed 1.0)))
+                     (get-in @state/app [:sound :groove])))
     (when (zero? (mod (swap! !frame inc) 30))
       (swap! state/stats assoc
              :fps (js/Math.round (.-FPS ticker))

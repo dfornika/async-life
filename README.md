@@ -43,7 +43,9 @@ Live: https://dfornika.github.io/async-life/
   each particle that changes colour (transmutation or a spontaneous
   switch) queues a note in that colour's pitch on a pentatonic scale and
   its own timbre, and a slow pulse plays a few of them, panned to where
-  the changes happened. A still world is silent. Plain Web Audio, no
+  the changes happened. A still world is silent. A Groove slider (0 is
+  straight) swings the off-beats, loosens the timing a little, adds the odd
+  rest and repeated note, and moves the accents around from bar to bar. Plain Web Audio, no
   library; it costs nothing while off. A Speed slider under the toolbar runs the
   simulation from stopped to 4× (below 1× each step is shorter, above it
   more steps run per frame).

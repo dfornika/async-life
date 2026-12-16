@@ -39,7 +39,7 @@
            :notice    nil
            ;; sound is off until turned on (M toggles it); kept in
            ;; localStorage
-           :sound     {:on? false :volume 0.4}}))
+           :sound     {:on? false :volume 0.4 :groove 0.5}}))
 
 (defonce !world (atom nil))
 
@@ -238,6 +238,12 @@
 (defn set-volume! [v]
   (swap! app assoc-in [:sound :volume] v)
   (audio/set-volume! v)
+  (persist/write-sound! (:sound @app)))
+
+(defn set-groove!
+  "How loose the pings' rhythm is, 0 (straight) .. 1."
+  [g]
+  (swap! app assoc-in [:sound :groove] g)
   (persist/write-sound! (:sound @app)))
 
 (defn- start-sound-on-gesture!
