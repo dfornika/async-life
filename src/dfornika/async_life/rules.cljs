@@ -124,6 +124,11 @@
   (mapv (fn [row] (mapv #(round-to % 0.01) row))
         (sim/matrix-preset generator k)))
 
+(defn generate-checker
+  "A checkerboard matrix at `level`, rounded like the other presets."
+  [k level]
+  (mapv (fn [row] (mapv #(round-to % 0.01) row)) (sim/checkerboard k level)))
+
 (defn generate
   "A complete rule map using `generator` for the matrix. Settings that
   aren't about the matrix or colours are taken from `base` when given."
@@ -137,6 +142,21 @@
              :matrix (generate-matrix generator k)}))))
 
 (defn color-count [rules] (count (:colors rules)))
+
+(defn checker-level
+  "The level of `matrix` when it's a checkerboard (see
+  `sim/checkerboard`), from -1 to 1, or nil when it isn't one."
+  [matrix]
+  (let [k (count matrix)
+        l (get-in matrix [0 0])]
+    (when (and (> k 1) (number? l)
+               (every? (fn [i]
+                         (every? (fn [j]
+                                   (let [want (if (even? (+ i j)) l (- l))]
+                                     (< (js/Math.abs (- (get-in matrix [i j]) want)) 1e-9)))
+                                 (range k)))
+                       (range k)))
+      l)))
 
 (defn evolution
   "The evolution layer's settings, or nil when it's off."

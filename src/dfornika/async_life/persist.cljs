@@ -57,6 +57,19 @@
 
 (def ^:private folded-key "async-life/folded")
 
+(def ^:private cycle-key "async-life/color-cycle")
+
+(defn read-cycle
+  "The colour-cycling speed last chosen (:off, :slow, :medium, :fast)."
+  []
+  (try
+    (let [v (keyword (or (.getItem js/localStorage cycle-key) "off"))]
+      (if (#{:off :slow :medium :fast} v) v :off))
+    (catch :default _ :off)))
+
+(defn write-cycle! [id]
+  (try (.setItem js/localStorage cycle-key (name id)) (catch :default _ nil)))
+
 (defn read-folded
   "Ids (keywords) of the panel groups folded away last time."
   []

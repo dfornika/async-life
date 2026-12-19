@@ -3,6 +3,7 @@
             [dfornika.async-life.audio :as audio]
             [dfornika.async-life.brush :as brush]
             [dfornika.async-life.history :as history]
+            [dfornika.async-life.palette :as palette]
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
             [dfornika.async-life.script-runtime :as script-rt]
@@ -47,8 +48,17 @@
   "One animation frame: step the physics, then draw. Both read the
   current rule map, so edits take effect on the next frame."
   [^js ticker]
-  (let [{:keys [running? speed] rs :rules} @state/app
-        world                          @state/!world]
+  (let [{:keys [running? speed cycle] rs :rules} @state/app
+        world                          @state/!world
+        ;; colour cycling turns with the clock, paused or not
+        rate   (palette/cycle-rate cycle)
+        phase  (if (pos? rate)
+                 (swap! state/!hue-phase
+                        #(mod (+ % (* rate (/ (.-deltaMS ticker) 1000)))
+                              (max 1 (count (:colors rs)))))
+                 @state/!hue-phase)
+        shown  (palette/shown-colors (:colors rs) phase)]
+    (palette/set-css-colors! shown)
     (when world
       ;; keep the world the same shape as the canvas
       (when-let [a (render/aspect)]
@@ -66,11 +76,13 @@
       (when-let [{:keys [held x y vx vy t]} @state/!grab]
         (let [still? (> (- (js/performance.now) t) 80)]
           (brush/hold! world held x y (if still? 0.0 vx) (if still? 0.0 vy))))
-      (render/draw! world rs @state/!view (:ids (:held @state/!grab))))
+      (render/draw! world (assoc rs :colors shown) @state/!view (:ids (:held @state/!grab))))
     ;; the sound follows the world a few times a second
     (when (zero? (mod @!frame 6))
       (audio/update! world (and running? (pos? (or speed 1.0)))
-                     (get-in @state/app [:sound :groove])))
+                     (get-in @state/app [:sound :groove])
+                     ;; a colour keeps its tone as the colours cycle
+                     #(palette/shown-index % phase (count (:colors rs)))))
     (when (zero? (mod (swap! !frame inc) 30))
       (swap! state/stats assoc
              :fps (js/Math.round (.-FPS ticker))

@@ -71,11 +71,14 @@
                            -1 1)))})"]
 
    [:breathe "Breathe"
-    ";; Breathe: the whole matrix fades out, flips sign and comes back over
-;; 40 seconds, so clusters explode into a fog and then condense again,
-;; usually into something different.
+    ";; Breathe: the whole matrix fades out, flips sign and comes back, so
+;; clusters explode into a fog and then condense again, usually into
+;; something different. On the Checkerboard preset it swings from one
+;; phase, through neutral, to the other and back.
+(def period 40) ; seconds for one breath: change it to swing faster or slower
+
 (fn [{:keys [t base]}]
-  {:matrix (mmap #(* % (cos (* tau (/ t 40)))) base)})"]
+  {:matrix (mmap #(* % (cos (* tau (/ t period)))) base)})"]
 
    [:chase-wheel "Chase wheel"
     ";; Chase wheel: colour i chases the colours a little ahead of it round

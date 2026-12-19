@@ -76,10 +76,18 @@
    [:symmetric "Symmetric"]
    [:snakes    "Snakes"]
    [:chase     "Chase"]
-   [:clusters  "Clusters"]])
+   [:clusters  "Clusters"]
+   [:checker   "Checkerboard"]])
 
 (defn- build-matrix [k f]
   (mapv (fn [i] (mapv (fn [j] (double (f i j))) (range k))) (range k)))
+
+(defn checkerboard
+  "A k×k matrix of alternating cells: `level` where row + column is even
+  (each colour's own cell included), -`level` where it's odd. 0 is
+  neutral; -`level` is the other phase."
+  [k level]
+  (build-matrix k (fn [i j] (if (even? (+ i j)) level (- level)))))
 
 (defn matrix-preset
   "A k×k attraction matrix (vector of vectors) for `preset`."
@@ -97,6 +105,7 @@
                                                  (= j (prv i)) -0.7
                                                  :else         0.0)))
       :clusters  (build-matrix k (fn [i j] (if (= i j) 1.0 -0.4)))
+      :checker   (checkerboard k 0.7)
       (build-matrix k (fn [_ _] (rand-unit))))))
 
 ;; ---------------------------------------------------------------------------

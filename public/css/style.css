@@ -450,3 +450,7 @@ textarea.edn.live { opacity: 0.85; cursor: default; }
 
 /* CodeMirror, while it follows the running rules. */
 .code-editor.live .cm-editor { opacity: 0.85; }
+
+/* Colour cycling, under Look and sound. */
+.cycle { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; font-size: 13px; }
+.cycle .segmented button { padding: 3px 8px; font-size: 12px; }
