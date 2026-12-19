@@ -25,6 +25,8 @@
            ;; colour cycling: :off, :slow, :medium or :fast (see
            ;; palette/cycle-speeds); kept in localStorage
            :cycle     :off
+           ;; phones: the matrix floats over the canvas, closable
+           :matrix-widget? true
            ;; the population chart over the canvas (C toggles it)
            :chart?    true
            ;; what dragging on the canvas does: :pan the view, :grab
@@ -235,6 +237,10 @@
     (swap! app assoc :panel-width w)
     (when save? (persist/write-panel-width! w))))
 
+(defn toggle-matrix-widget! []
+  (swap! app update :matrix-widget? not)
+  (persist/write-matrix-widget! (:matrix-widget? @app)))
+
 (defn set-cycle!
   "Set the colour-cycling speed. Off puts every colour back."
   [id]
@@ -418,7 +424,8 @@
            :sound (persist/read-sound)
            :pinned-open? (persist/read-pinned-open)
            :folded (persist/read-folded)
-           :cycle (persist/read-cycle))
+           :cycle (persist/read-cycle)
+           :matrix-widget? (persist/read-matrix-widget))
     (load-from-url!)
     (.addEventListener js/window "hashchange" #(load-from-url!))
     ;; look the handler up each time so hot reload picks up edits
