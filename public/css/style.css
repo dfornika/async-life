@@ -377,6 +377,87 @@ pre.help {
   .panel { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto; border-left: 0; border-top: 1px solid var(--line); }
 }
 
+/* Tab contents: invisible to the desktop grid (the sections stay its
+   items); on phones, the part that scrolls. */
+.tab-body { display: contents; }
+.tabs .short { display: none; }
+.phone-only { display: none !important; }
+
+/* Phones (and other narrow, portrait screens): the page itself never
+   scrolls. The canvas takes the top half of the visible height (dvh leaves
+   out the browser's bars), the panel the rest: a title row, one row of
+   Play / New rules / Respawn and speed, the tabs, and below them the tab's
+   contents, which scroll on their own only if they must. The matrix floats
+   over the canvas instead of sitting above the tabs, and the physics
+   sliders move to the World tab. */
+@media (max-width: 760px) {
+  html, body, #app { height: 100dvh; overflow: hidden; }
+  .layout { height: 100dvh; }
+  .stage-wrap { height: min(100vw, 50dvh); }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 6px 10px 0;
+  }
+  .panel > header { margin-bottom: 0; }
+  h1 { font-size: 17px; }
+  .subtitle { display: none; }
+  .hide-panel { padding: 2px 8px; }
+  .pinned { display: none; }
+  .phone-only { display: revert !important; }
+  section.phone-only { display: block !important; }
+
+  .controls { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .controls .toolbar { margin-top: 0; flex-wrap: nowrap; gap: 4px; }
+  .controls .toolbar button { padding: 4px 8px; font-size: 13px; }
+  .controls .speed { flex: 1; min-width: 0; align-items: center; }
+  .controls .speed .control { margin: 0; }
+  .controls .speed .control-label { font-size: 11px; }
+  .controls .speed .control-label > span:first-child { display: none; }
+
+  .tabs { position: static; margin: 6px 0 0; padding-top: 0; flex-wrap: nowrap; }
+  .tabs button { padding: 5px 9px; font-size: 13px; flex: 1 1 auto; }
+  .tabs .long { display: none; }
+  .tabs .short { display: inline; }
+
+  .tab-body {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 10px;
+    overscroll-behavior: contain;
+  }
+
+  /* Sliders two to a row. */
+  .group { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+  .group > :not(.control) { grid-column: 1 / -1; }
+  h2 { margin: 8px 0 2px; }
+  .hint { font-size: 11px; }
+
+  /* The floating matrix, top right of the canvas. */
+  .matrix-widget {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: min(190px, 46%);
+    padding: 5px 6px 6px;
+    border-radius: 8px;
+    background: rgba(14, 15, 24, 0.72);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .matrix-widget .live-label { margin: 0; font-size: 10px; display: inline; }
+  .matrix-widget .matrix.compact { max-width: none; gap: 1px; }
+  .matrix-widget .matrix .cell { font-size: 8px; border-radius: 2px; }
+  .matrix-widget .matrix .cell .saved-value { display: none; }
+  .tools { top: 8px; left: 8px; padding: 4px; }
+  .tool-buttons button { padding: 3px 7px; }
+  .chart { width: min(240px, 50%); right: 8px; bottom: 8px; }
+  .chart svg, .chart-empty { height: 52px; }
+}
+
 /* The EDN text while it follows the running rules. */
 textarea.edn.live { opacity: 0.85; cursor: default; }
 

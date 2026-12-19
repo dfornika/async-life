@@ -45,6 +45,10 @@ Live: https://dfornika.github.io/async-life/
   its Hide button or the H key, and the canvas then fills the window.
   Drag the panel's left edge to resize it (double-click to reset); the
   width is kept for next time.
+  On a phone the page doesn't scroll: the canvas fills the top half,
+  the matrix floats over it (the Matrix button shows or hides it), the
+  physics sliders sit on the World tab, and only a tab's own contents
+  scroll when they don't fit.
 - **Colour cycle** (under Look and sound on the World tab): Slow, Medium
   or Fast slides every colour's hue round to the next colour's, so the
   colours travel through the particles while what they do stays the same.

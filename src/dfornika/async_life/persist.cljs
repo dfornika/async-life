@@ -59,6 +59,18 @@
 
 (def ^:private cycle-key "async-life/color-cycle")
 
+(def ^:private matrix-widget-key "async-life/matrix-widget")
+
+(defn read-matrix-widget
+  "Whether the floating matrix (phones) was left open. Open by default."
+  []
+  (try (not= "false" (.getItem js/localStorage matrix-widget-key))
+       (catch :default _ true)))
+
+(defn write-matrix-widget! [open?]
+  (try (.setItem js/localStorage matrix-widget-key (str (boolean open?)))
+       (catch :default _ nil)))
+
 (defn read-cycle
   "The colour-cycling speed last chosen (:off, :slow, :medium, :fast)."
   []

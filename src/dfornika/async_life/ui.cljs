@@ -181,12 +181,17 @@
         colors (shown (:colors (state/current-rules)))
         color  (min (:color brush) (dec (count colors)))]
     [:div.tools
-     (into [:div.tool-buttons]
-           (for [[id label title] tool-names]
-             [:button {:class    (when (= tool id) "active")
-                       :title    title
-                       :on-click #(state/set-tool! id)}
-              label]))
+     (-> [:div.tool-buttons]
+         (into (for [[id label title] tool-names]
+                 [:button {:class    (when (= tool id) "active")
+                           :title    title
+                           :on-click #(state/set-tool! id)}
+                  label]))
+         ;; phones only: the matrix floats over the canvas
+         (conj [:button.phone-only {:class    (when (:matrix-widget? @state/app) "active")
+                                    :title    "Show or hide the matrix"
+                                    :on-click state/toggle-matrix-widget!}
+                "Matrix"]))
      (when (not= tool :pan)
        [:label.brush-size {:title "Brush size"}
         [:span "Size"]
@@ -458,8 +463,27 @@
           [:div.pinned-sliders
            [physics-sliders]]]))]))
 
+(defn matrix-widget
+  "Phones: the matrix in a small floating box over the canvas, like the
+  population chart, instead of above the tabs."
+  []
+  (when (:matrix-widget? @state/app)
+    (let [{:keys [by]} (live-matrix)]
+      [:div.matrix-widget.phone-only
+       [:div.chart-head
+        [:span "Matrix" (when by [:span.live-label (str " · live, " by)])]
+        [:button.chart-close {:on-click   state/toggle-matrix-widget!
+                              :title      "Hide the matrix"
+                              :aria-label "Hide the matrix"}
+         "×"]]
+       [matrix-editor]])))
+
 (defn world-tab []
   [:<>
+   ;; phones: the physics sliders live here, the matrix floats over the canvas
+   [:section.phone-only
+    [group :physics "Physics"
+     [physics-sliders]]]
    [:section
     [group :new-rules "New rules"
      [generators]
@@ -1112,7 +1136,7 @@ Helpers: sin cos tan abs sqrt exp log pow
 
 (defn toolbar []
   (let [{:keys [running? speed]} @state/app]
-    [:<>
+    [:div.controls
      [:div.toolbar
       [:button.primary {:on-click state/toggle-running!}
        (if running? "Pause" "Play")]
@@ -1134,12 +1158,16 @@ Helpers: sin cos tan abs sqrt exp log pow
 (defn tabs []
   (let [tab (:tab @state/app)]
     (into [:div.tabs]
-          (for [[id label] [[:controls "World"] [:evolution "Evolution"]
-                             [:transmutation "Transmutation"] [:script "Script"]
-                             [:edn "Rules (EDN)"]]]
+          ;; phones show the short labels, so the tabs fit on one line
+          (for [[id label short] [[:controls "World" "World"]
+                                  [:evolution "Evolution" "Evolve"]
+                                  [:transmutation "Transmutation" "Transmute"]
+                                  [:script "Script" "Script"]
+                                  [:edn "Rules (EDN)" "EDN"]]]
             [:button {:class    (when (= id tab) "active")
+                      :title    label
                       :on-click #(state/set-tab! id)}
-             label]))))
+             [:span.long label] [:span.short short]]))))
 
 (defn fps []
   [:span.fps (:fps @state/stats) " fps"])
@@ -1166,7 +1194,10 @@ Helpers: sin cos tan abs sqrt exp log pow
     [pinned]]
    ;; outside the header so it can stick to the top while the panel scrolls
    [tabs]
-   (let [tab (:tab @state/app)]
+   ;; on desktop this wrapper is invisible to the layout; on phones it's
+   ;; the part that scrolls, under the tabs, when a tab doesn't fit
+   [:div.tab-body
+    (let [tab (:tab @state/app)]
      ;; keyed by tab, so a tab that failed gets a fresh try when you come back
      ^{:key tab}
      [error-boundary
@@ -1177,7 +1208,7 @@ Helpers: sin cos tan abs sqrt exp log pow
         :evolution     [evolution-tab]
         :transmutation [transmutation-tab]
         :script        [script-tab]
-        [world-tab])])])
+        [world-tab])])]])
 
 (defn show-panel-button []
   [:button.show-panel {:title      "Show controls (H)"
@@ -1218,6 +1249,7 @@ Helpers: sin cos tan abs sqrt exp log pow
       [view-badge]
       [tools]
       [population-chart]
+      [matrix-widget]
       (when-not open? [show-panel-button])]
      (when open? [panel-resizer])
      (when open? [panel w])]))
