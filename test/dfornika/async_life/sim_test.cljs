@@ -1,6 +1,7 @@
 (ns dfornika.async-life.sim-test
   (:require [cljs.test :refer [deftest is testing]]
             [dfornika.async-life.palette :as palette]
+            [dfornika.async-life.rules :as rules]
             [dfornika.async-life.sim :as sim]))
 
 (defn- close? [a b]
@@ -279,3 +280,33 @@
   (is (= 0x00ff00 (palette/hsl->int 120 1 0.5)))
   (is (= 0x0000ff (palette/hsl->int 240 1 0.5)))
   (is (= 8 (count (distinct (map #(palette/color-int % 8) (range 8)))))))
+
+(deftest checkerboard
+  (let [m (sim/checkerboard 4 0.7)]
+    (is (= [0.7 -0.7 0.7 -0.7] (first m)))
+    (is (= [-0.7 0.7 -0.7 0.7] (second m)))
+    (is (= 0.7 (rules/checker-level m)))
+    (is (= -0.4 (rules/checker-level (rules/generate-checker 5 -0.4))) "the other phase")
+    (is (zero? (rules/checker-level (rules/generate-checker 3 0))) "neutral")
+    (is (nil? (rules/checker-level (assoc-in m [1 2] 0.1))) "an edited cell isn't a checkerboard")
+    (is (nil? (rules/checker-level (sim/matrix-preset :clusters 4))))))
+
+(deftest colour-cycling
+  (let [cs (palette/colors 4)]
+    (is (= cs (palette/shown-colors cs 0)) "phase 0: every colour in place")
+    (is (= (vec (concat (rest cs) [(first cs)])) (palette/shown-colors cs 1))
+        "phase 1: each type shows the next type's colour")
+    (is (= cs (palette/shown-colors cs 4)) "a full turn comes back")
+    (testing "halfway, hues sit halfway between neighbours"
+      (let [[h0] (palette/hex->hsl (nth cs 0))
+            [h1] (palette/hex->hsl (nth cs 1))
+            [hm] (palette/hex->hsl (first (palette/shown-colors cs 0.5)))
+            want (mod (+ h0 (/ (mod (- h1 h0) 360) 2)) 360)]
+        (is (< (js/Math.abs (- hm want)) 2))))
+    (testing "hex and hsl round trip"
+      (doseq [c cs]
+        (is (= c (apply palette/hsl->hex (palette/hex->hsl c))))))
+    (is (= [1 2 3 0] (mapv #(palette/shown-index % 1 4) (range 4))) "tones follow the colours")
+    (is (= [0 1 2 3] (mapv #(palette/shown-index % 0.3 4) (range 4))))
+    (is (zero? (palette/cycle-rate :off)))
+    (is (pos? (palette/cycle-rate :fast)))))

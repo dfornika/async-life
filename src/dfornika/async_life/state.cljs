@@ -22,6 +22,9 @@
            :pinned-open? true
            ;; ids of the groups folded away in the panel (kept in localStorage)
            :folded    #{}
+           ;; colour cycling: :off, :slow, :medium or :fast (see
+           ;; palette/cycle-speeds); kept in localStorage
+           :cycle     :off
            ;; the population chart over the canvas (C toggles it)
            :chart?    true
            ;; what dragging on the canvas does: :pan the view, :grab
@@ -44,6 +47,11 @@
            :sound     {:on? false :volume 0.4 :groove 0.5}}))
 
 (defonce !world (atom nil))
+
+;; How far the colours have cycled, in colours (see palette/shown-colors).
+;; Advanced by the render loop; not reactive, the panel reads the colours
+;; through CSS variables.
+(defonce !hue-phase (atom 0.0))
 
 ;; particles per colour over time, for the chart (see history.cljs)
 (defonce !history (r/atom []))
@@ -100,6 +108,12 @@
                        :rules (rules/generate generator
                                               (rules/color-count (:rules s))
                                               (:rules s)))))))
+
+(defn set-checker!
+  "Make the matrix a checkerboard at `level` (-1..1, 0 neutral)."
+  [level]
+  (swap! app update :rules
+         (fn [rs] (assoc rs :matrix (rules/generate-checker (rules/color-count rs) level)))))
 
 (defn set-colors!
   "Change the number of particle types. Needs a new matrix of the right size."
@@ -220,6 +234,13 @@
   (let [w (when w (clamp-panel-width w js/window.innerWidth))]
     (swap! app assoc :panel-width w)
     (when save? (persist/write-panel-width! w))))
+
+(defn set-cycle!
+  "Set the colour-cycling speed. Off puts every colour back."
+  [id]
+  (swap! app assoc :cycle id)
+  (when (= id :off) (reset! !hue-phase 0.0))
+  (persist/write-cycle! id))
 
 (defn toggle-group!
   "Fold or unfold the panel group `id`; remembered for next time."
@@ -396,7 +417,8 @@
            :panel-width (persist/read-panel-width)
            :sound (persist/read-sound)
            :pinned-open? (persist/read-pinned-open)
-           :folded (persist/read-folded))
+           :folded (persist/read-folded)
+           :cycle (persist/read-cycle))
     (load-from-url!)
     (.addEventListener js/window "hashchange" #(load-from-url!))
     ;; look the handler up each time so hot reload picks up edits

@@ -137,8 +137,9 @@
   "Collect the colour changes since the last call and schedule the
   pulse's steps up to `lookahead` ahead, with `groove` (0..1, see
   `sound/feel`). `running?` false (paused) lets the pending changes fade
-  without playing."
-  [world running? groove]
+  without playing. `tone-of` maps a particle type to the colour it's
+  showing, whose tone it plays."
+  [world running? groove tone-of]
   (when (and world (= :playing @!status) (running-ctx?))
     (let [{:keys [^js ctx pending beat next-step last-call flush?]} @!a
           changes (sim/take-changes! world)
@@ -154,7 +155,7 @@
         (if (< t (+ t-now (min ahead 2)))
           (let [{:keys [notes pending beat]} (sound/groove-step pending beat groove rand)]
             (when running?
-              (doseq [{:keys [delay] :as note} notes]
-                (note! (+ t (or delay 0)) note)))
+              (doseq [{:keys [delay color] :as note} notes]
+                (note! (+ t (or delay 0)) (assoc note :color (tone-of color)))))
             (recur (+ t sound/step-seconds) pending beat))
           (swap! !a assoc :pending pending :beat beat :next-step t))))))

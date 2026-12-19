@@ -1,6 +1,7 @@
 (ns dfornika.async-life.ui
   (:require [reagent.core :as r]
             [shadow.lazy :as lazy]
+            [dfornika.async-life.palette :as palette]
             [dfornika.async-life.persist :as persist]
             [dfornika.async-life.render :as render]
             [dfornika.async-life.rules :as rules]
@@ -166,11 +167,18 @@
    [:grab "Grab" "Drag particles under the brush; let go to throw them (G)"]
    [:add  "Add"  "Drag to spray new particles of the chosen colour (A)"]])
 
+(defn- shown
+  "The panel's paint for each of `colors`: CSS variables that follow the
+  colours the particles are showing, cycling included (the render loop
+  sets them; see `palette/set-css-colors!`)."
+  [colors]
+  (mapv palette/css-var (range (count colors))))
+
 (defn tools
   "Tool picker over the top-left corner of the canvas."
   []
   (let [{:keys [tool brush]} @state/app
-        colors (:colors (state/current-rules))
+        colors (shown (:colors (state/current-rules)))
         color  (min (:color brush) (dec (count colors)))]
     [:div.tools
      (into [:div.tool-buttons]
@@ -219,7 +227,7 @@
   []
   (when (:chart? @state/app)
     (let [samples @state/!history
-          colors  (:colors (state/current-rules))
+          colors  (shown (:colors (state/current-rules)))
           w 300 h 72]
       [:div.chart
        [:div.chart-head
@@ -233,7 +241,7 @@
        (if (and (< 1 (count samples)) (= (count colors) (count (peek samples))))
          (into [:svg {:view-box              (str "0 0 " w " " h)
                       :preserve-aspect-ratio "none"}]
-               (map (fn [c path] [:path {:d path :fill c}])
+               (map (fn [c path] [:path {:d path :style {:fill c}}])
                     colors
                     (history/stacked-areas samples w h)))
          [:div.chart-empty "Collecting…"])])))
@@ -311,8 +319,8 @@
   (let [{:keys [colors matrix]} (state/current-rules)
         live   (:matrix (live-matrix))
         k      (count colors)
-        swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
-                                             :color      (nth colors i)}}])]
+        swatch (fn [i] [:div.swatch {:style {:background (palette/css-var i)
+                                             :color      (palette/css-var i)}}])]
     (into [:div.matrix.compact {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
            [:div.corner]]
           (concat
@@ -353,6 +361,36 @@
                       :title    (str "New " label " colours and matrix")
                       :on-click #(state/new-rules! id)}
              label]))))
+
+(defn checker-slider
+  "While the matrix is a checkerboard: one slider from one phase, through
+  neutral, to the other. Gone once a cell is edited by hand."
+  []
+  (when-let [level (rules/checker-level (:matrix (state/current-rules)))]
+    [slider {:label     "Checkerboard"
+             :value     level
+             :min       -1
+             :max       1
+             :step      0.05
+             :fmt       #(cond (zero? %) "neutral"
+                               (pos? %)  (str "+" (.toFixed % 2) " (own colour pulls)")
+                               :else     (str (.toFixed % 2) " (own colour pushes)"))
+             :on-change state/set-checker!}]))
+
+(defn color-cycle
+  "Rotate which colour each type shows, without changing what it does."
+  []
+  (let [current (:cycle @state/app)]
+    [:div.cycle
+     [:span.cycle-label "Colour cycle"]
+     (into [:span.segmented]
+           (for [[id label] palette/cycle-speeds]
+             [:button {:class    (when (= id current) "active")
+                       :title    (if (= id :off)
+                                   "Every colour back in its place"
+                                   "Slide the colours round, each type taking the next one's colour")
+                       :on-click #(state/set-cycle! id)}
+              label]))]))
 
 (defn sound-controls
   "Sound on/off (M) and volume. Off by default."
@@ -424,7 +462,8 @@
   [:<>
    [:section
     [group :new-rules "New rules"
-     [generators]]
+     [generators]
+     [checker-slider]]
     [group :world "World"
      [slider {:label "Particles" :path [:world :particles] :min 200 :max 3000 :step 100}]
      [slider {:label     "Colours"
@@ -443,6 +482,7 @@
                :checked   (boolean (:chart? @state/app))
                :on-change state/toggle-chart!}]
       " Population chart (C)"]
+     [color-cycle]
      [sound-controls]
      [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to "
      "reset. Grab (G) drags particles, Add (A) sprays new ones."]]]])
@@ -511,7 +551,7 @@
 (defn population
   "A bar of how many particles each colour has."
   []
-  (let [colors (:colors (state/current-rules))
+  (let [colors (shown (:colors (state/current-rules)))
         counts (:counts @state/stats)
         total  (reduce + counts)]
     (if (and (pos? total) (= (count colors) (count counts)))
@@ -557,8 +597,8 @@
   (let [{:keys [colors] :as rs} (state/current-rules)
         table  (:table (rules/transmutation rs))
         k      (count colors)
-        swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
-                                             :color      (nth colors i)}}])]
+        swatch (fn [i] [:div.swatch {:style {:background (palette/css-var i)
+                                             :color      (palette/css-var i)}}])]
     (when (and table (= k (count table)))
       [fold-section {:id :conversion :title "Conversion table"}
        (into [:div.presets]
@@ -754,7 +794,7 @@
                   [:button.color-pick {:class    (when (= i sel) "active")
                                        :on-click #(reset! !selected i)
                                        :title    (str (color-name i) ": " (label-of (get per-color i)))}
-                   [:span.dot {:style {:background c :color c}}]
+                   [:span.dot {:style {:background (palette/css-var i) :color (palette/css-var i)}}]
                    (label-of (get per-color i))])
                 colors))
          [:div.presets
@@ -828,8 +868,8 @@
   "A k×k grid of `live` values, outlined where they differ from `base`."
   [colors live base]
   (let [k      (count colors)
-        swatch (fn [i] [:div.swatch {:style {:background (nth colors i)
-                                             :color      (nth colors i)}}])]
+        swatch (fn [i] [:div.swatch {:style {:background (palette/css-var i)
+                                             :color      (palette/css-var i)}}])]
     (into [:div.matrix {:style {:grid-template-columns (str "repeat(" (inc k) ", 1fr)")}}
            [:div.corner]]
           (concat

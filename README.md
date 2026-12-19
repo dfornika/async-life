@@ -29,7 +29,9 @@ Live: https://dfornika.github.io/async-life/
   setting small in the corner of each cell they've moved, and clicks
   change your settings. The tab bar stays at the top while the panel
   scrolls, and each group of controls folds away from its title (folded
-  groups stay folded next time). The World tab has rule generators, the
+  groups stay folded next time). The World tab has rule generators (one is a
+  Checkerboard, with a slider from one phase through neutral to the
+  other; the Breathe script swings it on its own), the
   particle and colour counts, and the look and sound settings. The
   Rules (EDN) tab shows the whole rule map in a code editor
   (CodeMirror, with Clojure syntax colours and bracket matching, loaded
@@ -43,6 +45,11 @@ Live: https://dfornika.github.io/async-life/
   its Hide button or the H key, and the canvas then fills the window.
   Drag the panel's left edge to resize it (double-click to reset); the
   width is kept for next time.
+- **Colour cycle** (under Look and sound on the World tab): Slow, Medium
+  or Fast slides every colour's hue round to the next colour's, so the
+  colours travel through the particles while what they do stays the same.
+  The matrix, chart and population bar follow along, and each colour
+  keeps its own tone.
 - **Sound** (`sound.cljs`, `audio.cljs`): off by default; turn it on
   under Look and sound on the World tab, or with M. A soft, randomised sequencer:
   each particle that changes colour (transmutation or a spontaneous
