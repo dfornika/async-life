@@ -93,11 +93,12 @@
     (hsl->hex (+ h1 (* f dh)) (+ s1 (* f (- s2 s1))) (+ l1 (* f (- l2 l1))))))
 
 (def cycle-speeds
-  "Colour-cycling speeds: [id label colours-per-second]."
+  "Colour-cycling speeds: [id label colours-per-second]. Each type takes
+  the next type's colour every 4 s, 1 s or 0.3 s."
   [[:off    "Off"    0]
-   [:slow   "Slow"   (/ 1 20)]
-   [:medium "Medium" (/ 1 5)]
-   [:fast   "Fast"   1]])
+   [:slow   "Slow"   (/ 1 4)]
+   [:medium "Medium" 1]
+   [:fast   "Fast"   (/ 1 0.3)]])
 
 (defn cycle-rate
   "Colours per second for a cycling speed id."
