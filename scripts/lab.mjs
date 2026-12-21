@@ -30,11 +30,17 @@ else if (source) text = source;
 else { console.error('Give a rule file, a share link, or --random K'); process.exit(2); }
 
 const t0 = performance.now();
-const out = lab.runEdn(text, {
-  seconds: num('seconds') ?? 30, every: num('every') ?? 1,
-  ...(num('particles') ? { particles: num('particles') } : {}),
-  ...(num('aspect') ? { aspect: num('aspect') } : {}),
-});
+let out;
+try {
+  out = lab.runEdn(text, {
+    seconds: num('seconds') ?? 30, every: num('every') ?? 1,
+    ...(num('particles') ? { particles: num('particles') } : {}),
+    ...(num('aspect') ? { aspect: num('aspect') } : {}),
+  });
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
+}
 const wall = (performance.now() - t0) / 1000;
 
 if (args.includes('--json')) {
