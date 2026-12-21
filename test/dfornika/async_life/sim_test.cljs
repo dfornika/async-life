@@ -147,7 +147,7 @@
     (is (every? zero? (array-seq score)) "scores reset")))
 
 (deftest evolving-keeps-genes-in-range
-  (doseq [fitness [:crowd :kin :speed]]
+  (doseq [fitness [:crowd :kin :mixed :speed :still]]
     (let [evo    {:fitness fitness :mutation 0.5 :interval 0.1 :replace 0.2}
           params (assoc sim/default-params :evolution evo)
           world  (-> (sim/make-world 500 4 1.5)
@@ -310,3 +310,26 @@
     (is (= [0 1 2 3] (mapv #(palette/shown-index % 0.3 4) (range 4))))
     (is (zero? (palette/cycle-rate :off)))
     (is (pos? (palette/cycle-rate :fast)))))
+
+(deftest no-pressure-means-no-selection
+  (let [params (assoc sim/default-params
+                      :evolution {:fitness :none :mutation 0.5 :interval 0.1 :replace 0.2})
+        world  (-> (sim/make-world 300 3)
+                   (sim/set-matrix! (sim/matrix-preset :random 3)))
+        before (vec (array-seq (:genes world)))]
+    (dotimes [_ 30] (sim/step! world params))
+    (is (zero? (sim/generation world)) "no selections")
+    (is (= before (vec (array-seq (:genes world)))) "every genome is still its row")))
+
+(deftest stillness-favours-the-slow
+  (let [world  (-> (sim/make-world 200 1) (sim/set-matrix! [[0.0]]))
+        {:keys [vxs genes]} world]
+    ;; the first half moves, the second half is still; tag genomes by half
+    (dotimes [i 200]
+      (aset vxs i (if (< i 100) 0.5 0.0))
+      (aset genes i (if (< i 100) -1.0 1.0)))
+    (sim/evolve! world {:dt 1.0 :r-max 0.1 :beta 0.3}
+                 {:fitness :still :interval 1.0 :replace 0.3 :mutation 0.0})
+    (is (= 1 (sim/generation world)))
+    (is (= 160 (count (filter pos? (array-seq genes))))
+        "the 30% least still became copies of still ones")))

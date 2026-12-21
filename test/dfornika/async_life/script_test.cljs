@@ -100,7 +100,7 @@
     (testing "off unless present; on fills in defaults"
       (is (nil? (rules/script-layer rs)))
       (let [on (rules/with-script rs true)]
-        (is (= script/defaults (rules/script-layer on)))
+        (is (= script/fresh (rules/script-layer on)) "a blank function")
         (is (nil? (rules/script-layer (rules/with-script on false))))
         (is (empty? (:errors (rules/validate on))))
         (is (empty? (:warnings (rules/validate on))))))

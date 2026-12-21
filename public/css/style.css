@@ -71,6 +71,10 @@ html, body {
 }
 .tool-buttons { display: flex; gap: 4px; }
 .tool-buttons button { padding: 3px 9px; font-size: 12px; }
+/* the Chart and Matrix toggles sit a little apart from the tools */
+.tool-buttons button:not(.toggle) + .toggle { margin-left: 8px; }
+.tool-buttons { flex-wrap: wrap; }
+.tool-buttons .row-break { flex-basis: 100%; height: 0; }
 .brush-size { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .brush-size input { width: 110px; accent-color: var(--accent); }
 .brush-colors { display: flex; flex-wrap: wrap; gap: 4px; max-width: 170px; }

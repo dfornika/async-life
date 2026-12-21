@@ -49,3 +49,18 @@
         (is (<= 0 (:cx far) 1))
         (is (<= 0 (:cy far) 1))))
     (is (not (view/default-view? v')))))
+
+(deftest pinching-keeps-the-world-under-the-fingers
+  (let [v       {:zoom 1.5 :cx 0.3 :cy 0.7}
+        before  [[300 200] [500 400]]
+        ;; spread 1.6 times apart while the pair moves by (30, 50)
+        after   [[270 190] [590 510]]
+        v'      (view/pinch v 800 600 before after)]
+    (is (< 1.5 (:zoom v')) "spreading the fingers zooms in")
+    (testing "the world point under each finger stays under it"
+      (doseq [[[px py] [px' py']] (map vector before after)]
+        (let [[fx fy] (view/to-world v 800 600 px py)
+              [sx sy] (view/to-screen v' 800 600 fx fy)]
+          (is (< (js/Math.abs (- sx px')) 1e-6))
+          (is (< (js/Math.abs (- sy py')) 1e-6)))))
+    (is (> 1.5 (:zoom (view/pinch v 800 600 after before))) "pinching zooms out")))

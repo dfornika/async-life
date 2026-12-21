@@ -67,3 +67,16 @@
   "Zoom factor for a wheel event's deltaY (pixels; negative scrolls up)."
   [delta-y]
   (js/Math.exp (* -0.0015 delta-y)))
+
+(defn pinch
+  "The view after two fingers move from pixels [a b] to [a' b'] (each an
+  [x y] pair): the zoom follows the change in the distance between them,
+  around their midpoint, and the view follows the midpoint as it moves."
+  [view w h [[ax ay] [bx by]] [[ax' ay'] [bx' by']]]
+  (let [d  (js/Math.hypot (- bx ax) (- by ay))
+        d' (js/Math.hypot (- bx' ax') (- by' ay'))
+        mx (* 0.5 (+ ax bx))   my (* 0.5 (+ ay by))
+        mx' (* 0.5 (+ ax' bx')) my' (* 0.5 (+ ay' by'))]
+    (-> view
+        (zoom-at w h mx my (if (and (pos? d) (pos? d')) (/ d' d) 1.0))
+        (pan-by w h (- mx' mx) (- my' my)))))

@@ -74,7 +74,7 @@
     (testing "with-evolution turns it on and off, keeping settings"
       (let [on (rules/with-evolution (assoc base :layers {:evolution {:mutation 0.2}}) true)]
         (is (= 0.2 (get-in on [:layers :evolution :mutation])))
-        (is (= :crowd (get-in on [:layers :evolution :fitness])))
+        (is (= :none (get-in on [:layers :evolution :fitness])) "no pressure until one is picked")
         (is (nil? (rules/evolution (rules/with-evolution on false))))))))
 
 (deftest transmutation-layer
