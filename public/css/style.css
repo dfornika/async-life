@@ -126,6 +126,33 @@ html, body {
 }
 .speed button.link:disabled { color: var(--muted); }
 
+/* A line from a program driving the page (asyncLife.caption), over the
+   top of the canvas, for whoever is watching. */
+.caption {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, 80%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(14, 15, 24, 0.82);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  animation: caption-in 0.25s ease-out;
+}
+@keyframes caption-in { from { opacity: 0; transform: translate(-50%, -6px); } }
+/* phones: the tools and the floating matrix fill the top, the chart the
+   bottom right, so the caption sits bottom left */
+@media (max-width: 760px) {
+  .caption { top: auto; bottom: 12px; left: 8px; transform: none; max-width: 48%;
+             font-size: 13px; text-align: left; animation-name: caption-in-phone; }
+  @keyframes caption-in-phone { from { opacity: 0; transform: translateY(6px); } }
+}
+
 /* Shown over the canvas while the panel is hidden. */
 .show-panel {
   position: absolute;

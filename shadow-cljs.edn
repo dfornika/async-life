@@ -25,6 +25,13 @@
                       :editor    {:entries    [dfornika.async-life.editor]
                                   :depends-on #{:main}}}}
 
+  ;; the simulation without a page, for experiments under node (see
+  ;; dfornika.async-life.lab and scripts/lab.mjs)
+  :lab  {:target    :node-library
+         :output-to "out/lab.js"
+         :exports   {:runEdn    dfornika.async-life.lab/runEdn
+                     :presetEdn dfornika.async-life.lab/presetEdn}}
+
   :test {:target    :node-test
          :output-to "out/node-tests.js"
          :ns-regexp "-test$"}}}
