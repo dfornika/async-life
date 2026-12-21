@@ -59,7 +59,13 @@
 
 (def presets
   "[id label code], in the order the UI shows them."
-  [[:drift "Drift"
+  [[:blank "Blank"
+    ";; Blank: changes nothing yet. Pick an example above, or write your own.
+;; It gets {:keys [t dt k base table counts shares total state]} and can
+;; return any of :matrix :table :rate :spontaneous :physics :state.
+(fn [{:keys [t k base]}]
+  {})"]
+   [:drift "Drift"
     ";; Drift: every attraction wanders slowly around its value in the
 ;; matrix, each at its own pace, so creatures form, dissolve and re-form
 ;; without anyone touching the controls.
@@ -238,7 +244,13 @@
 (def modes #{:whole :per-color})
 
 (def defaults
+  "What a rule map's script layer means where it leaves a setting out."
   {:every 0.1 :mode :whole :code (preset-code :drift)})
+
+(def fresh
+  "The script as the Script tab turns it on: a blank function, so nothing
+  changes until you choose."
+  (assoc defaults :code (preset-code :blank)))
 
 (def every-limits [0.02 5.0])
 

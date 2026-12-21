@@ -27,12 +27,15 @@
 (defn- attach-view-controls!
   "Pointer controls on the canvas. Scroll zooms toward the cursor. Dragging
   pans the view, grabs particles or sprays new ones, depending on the tool;
-  right- or middle-dragging always pans. Double-click resets the view.
+  right- or middle-dragging always pans. Two fingers pinch to zoom and
+  move together to pan, whatever the tool. Double-click resets the view.
   Native listeners, because React's wheel listener is passive and can't
   stop the browser from zooming the page on a trackpad pinch. Returns a
   function that removes them."
   [^js el]
   (let [!drag  (atom nil)
+        ;; pointers down on the canvas: id -> [px py], for pinching
+        !down  (atom {})
         ;; a circle that shows the brush under the pointer
         ^js ring (doto (js/document.createElement "div")
                    (-> .-className (set! "brush-ring")))
@@ -79,66 +82,105 @@
                        dy (* (.-deltaY e) (if (= 1 (.-deltaMode e)) 16 1))]
                    (swap! state/!view view/zoom-at w h px py (view/wheel-factor dy))
                    (show-ring! px py)))
+        end-drag! (fn []
+                    (when-let [{:keys [timer]} @!drag]
+                      (when timer (js/clearInterval timer)))
+                    (reset! !drag nil)
+                    ;; held particles keep the pointer's last velocity
+                    (reset! state/!grab nil))
+        pinch-start! (fn [^js e]
+                       ;; a second finger: whatever the first was doing
+                       ;; stops, and the two pinch
+                       (let [[_ _ w h] (local e)]
+                         (end-drag!)
+                         (.preventDefault e)
+                         (.setPointerCapture el (.-pointerId e))
+                         (reset! !drag {:mode :pinch :w w :h h})))
+        drag-down! (fn [^js e]
+                     (let [[px py w h] (local e)
+                           button (.-button e)
+                           tool   (:tool @state/app)
+                           world  @state/!world
+                           [x y]  (when world (at px py w h))
+                           held   (when (and world (= tool :grab) (zero? button))
+                                    (let [[rx ry] (radii w h)
+                                          ids     (brush/pick world x y rx ry)]
+                                      (when (pos? (.-length ids))
+                                        (brush/grab world ids x y))))
+                           mode   (cond
+                                    (not (zero? button)) :pan
+                                    held                 :grab
+                                    (and world (= tool :add)) :add
+                                    :else                :pan)]
+                       (when (#{0 1 2} button)
+                         (.preventDefault e)
+                         (.setPointerCapture el (.-pointerId e))
+                         (reset! !drag {:mode mode :cx (.-clientX e) :cy (.-clientY e)
+                                        :px px :py py :w w :h h})
+                         (.add (.-classList el) "dragging")
+                         (case mode
+                           :grab (reset! state/!grab {:held held :x x :y y :vx 0.0 :vy 0.0
+                                                      :t (js/performance.now)})
+                           :add  (do (spray!)
+                                     (swap! !drag assoc :timer (js/setInterval spray! 50)))
+                           nil))))
         down   (fn [^js e]
-                 (let [[px py w h] (local e)
-                       button (.-button e)
-                       tool   (:tool @state/app)
-                       world  @state/!world
-                       [x y]  (when world (at px py w h))
-                       held   (when (and world (= tool :grab) (zero? button))
-                                (let [[rx ry] (radii w h)
-                                      ids     (brush/pick world x y rx ry)]
-                                  (when (pos? (.-length ids))
-                                    (brush/grab world ids x y))))
-                       mode   (cond
-                                (not (zero? button)) :pan
-                                held                 :grab
-                                (and world (= tool :add)) :add
-                                :else                :pan)]
-                   (when (#{0 1 2} button)
-                     (.preventDefault e)
-                     (.setPointerCapture el (.-pointerId e))
-                     (reset! !drag {:mode mode :cx (.-clientX e) :cy (.-clientY e)
-                                    :px px :py py :w w :h h})
-                     (.add (.-classList el) "dragging")
-                     (case mode
-                       :grab (reset! state/!grab {:held held :x x :y y :vx 0.0 :vy 0.0
-                                                  :t (js/performance.now)})
-                       :add  (do (spray!)
-                                 (swap! !drag assoc :timer (js/setInterval spray! 50)))
-                       nil))))
+                 ;; the first finger of a new touch is primary: forget any
+                 ;; pointer whose release we missed
+                 (when (.-isPrimary e) (reset! !down {}))
+                 (swap! !down assoc (.-pointerId e) (vec (take 2 (local e))))
+                 (cond
+                   ;; a third finger takes no part
+                   (= :pinch (:mode @!drag)) nil
+                   (= 2 (count @!down))      (pinch-start! e)
+                   :else                     (drag-down! e)))
+        drag-move! (fn [^js e px py w h]
+                     (when-let [{:keys [mode cx cy]} @!drag]
+                       (let [x (.-clientX e)
+                             y (.-clientY e)]
+                         (swap! !drag assoc :cx x :cy y :px px :py py :w w :h h)
+                         (case mode
+                           :pan  (swap! state/!view view/pan-by w h (- x cx) (- y cy))
+                           :grab (when-let [g @state/!grab]
+                                   (let [world   @state/!world
+                                         [wx wy] (at px py w h)
+                                         now     (js/performance.now)
+                                         dt      (max 0.004 (/ (- now (:t g)) 1000))
+                                         ;; pointer velocity, smoothed and capped
+                                         inst    (fn [d len v]
+                                                   (let [u (/ (sim/wrap-delta d len) dt)]
+                                                     (-> (+ (* 0.5 v) (* 0.5 u)) (max -2.0) (min 2.0))))]
+                                     (reset! state/!grab
+                                             (assoc g :x wx :y wy :t now
+                                                    :vx (inst (- wx (:x g)) (sim/width world) (:vx g))
+                                                    :vy (inst (- wy (:y g)) (sim/height world) (:vy g))))))
+                           nil))))
         move   (fn [^js e]
-                 (let [[px py w h] (local e)]
-                   (show-ring! px py)
-                   (when-let [{:keys [mode cx cy]} @!drag]
-                     (let [x (.-clientX e)
-                           y (.-clientY e)]
-                       (swap! !drag assoc :cx x :cy y :px px :py py :w w :h h)
-                       (case mode
-                         :pan  (swap! state/!view view/pan-by w h (- x cx) (- y cy))
-                         :grab (when-let [g @state/!grab]
-                                 (let [world  @state/!world
-                                       [wx wy] (at px py w h)
-                                       now    (js/performance.now)
-                                       dt     (max 0.004 (/ (- now (:t g)) 1000))
-                                       ;; pointer velocity, smoothed and capped
-                                       inst   (fn [d len v]
-                                                (let [u (/ (sim/wrap-delta d len) dt)]
-                                                  (-> (+ (* 0.5 v) (* 0.5 u)) (max -2.0) (min 2.0))))]
-                                   (reset! state/!grab
-                                           (assoc g :x wx :y wy :t now
-                                                  :vx (inst (- wx (:x g)) (sim/width world) (:vx g))
-                                                  :vy (inst (- wy (:y g)) (sim/height world) (:vy g))))))
-                         nil)))))
+                 (let [[px py w h] (local e)
+                       id     (.-pointerId e)
+                       before @!down]
+                   (when (contains? before id)
+                     (swap! !down assoc id [px py]))
+                   (if (= :pinch (:mode @!drag))
+                     (when (and (= 2 (count before)) (contains? before id))
+                       (let [ids (keys before)]
+                         (swap! state/!view view/pinch w h
+                                (mapv before ids) (mapv @!down ids))))
+                     (do (show-ring! px py)
+                         (drag-move! e px py w h)))))
         up     (fn [^js e]
-                 (when-let [{:keys [timer]} @!drag]
-                   (when timer (js/clearInterval timer))
-                   (reset! !drag nil)
-                   ;; let go: held particles keep the pointer's last velocity
-                   (reset! state/!grab nil)
-                   (.remove (.-classList el) "dragging")
-                   (when (.hasPointerCapture el (.-pointerId e))
-                     (.releasePointerCapture el (.-pointerId e)))))
+                 (swap! !down dissoc (.-pointerId e))
+                 (when (.hasPointerCapture el (.-pointerId e))
+                   (.releasePointerCapture el (.-pointerId e)))
+                 (if (= :pinch (:mode @!drag))
+                   ;; after a pinch, the finger left behind does nothing
+                   ;; until every finger is up
+                   (when (empty? @!down)
+                     (end-drag!)
+                     (.remove (.-classList el) "dragging"))
+                   (when @!drag
+                     (end-drag!)
+                     (.remove (.-classList el) "dragging"))))
         leave  (fn [_]
                  (when-not @!drag
                    (set! (.. ring -style -display) "none")))
@@ -188,8 +230,15 @@
                            :title    title
                            :on-click #(state/set-tool! id)}
                   label]))
+         ;; toggles, set a little apart from the tools, or on a row of
+         ;; their own on phones, clear of the floating matrix
+         (conj [:span.row-break.phone-only])
+         (conj [:button.toggle {:class    (when (:chart? @state/app) "active")
+                                :title    "Show or hide the population chart (C)"
+                                :on-click state/toggle-chart!}
+                "Chart"])
          ;; phones only: the matrix floats over the canvas
-         (conj [:button.phone-only {:class    (when (:matrix-widget? @state/app) "active")
+         (conj [:button.phone-only.toggle {:class    (when (:matrix-widget? @state/app) "active")
                                     :title    "Show or hide the matrix"
                                     :on-click state/toggle-matrix-widget!}
                 "Matrix"]))
@@ -502,15 +551,10 @@
      [slider {:label "Trails" :path [:look :trail] :min 0 :max 0.95 :step 0.05
               :fmt (fmt-fixed 2)}]
      [slider {:label "Glow size" :path [:look :glow] :min 4 :max 32 :step 1}]
-     [:label.check
-      [:input {:type      "checkbox"
-               :checked   (boolean (:chart? @state/app))
-               :on-change state/toggle-chart!}]
-      " Population chart (C)"]
      [color-cycle]
      [sound-controls]
-     [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to "
-     "reset. Grab (G) drags particles, Add (A) sprays new ones."]]]])
+     [:p.hint "On the canvas: scroll to zoom, drag to pan, double-click to "]
+     "reset. Grab (G) drags particles, Add (A) sprays new ones."]]])
 
 ;; ---------------------------------------------------------------------------
 ;; Evolution tab
@@ -554,6 +598,8 @@
        [:<>
         [:h2 "Fittest means"]
         [fitness-choice]
+        (when (= :none (:fitness (rules/evolution (state/current-rules))))
+          [:p.hint "Nothing evolves yet: pick what counts as fit to start."])
         [slider {:label "Mutation" :path [:layers :evolution :mutation]
                  :min 0 :max 0.3 :step 0.01 :fmt (fmt-fixed 2)}]
         [slider {:label "Select every" :path [:layers :evolution :interval]
@@ -724,11 +770,11 @@
                               ((:set-read-only! api) ed read-only?)
                               ((:set-value! api) ed (or value "")))
                           (reset! !ed ((:mount! api) @!el
-                                       {:value      (or value "")
-                                        :read-only? read-only?
-                                        :on-change  on-change
-                                        :on-submit  on-submit
-                                        :min-height (str (* 1.45 12.5 (or rows 12)) "px")})))
+                                                     {:value      (or value "")
+                                                      :read-only? read-only?
+                                                      :on-change  on-change
+                                                      :on-submit  on-submit
+                                                      :min-height (str (* 1.45 12.5 (or rows 12)) "px")})))
                         (catch :default e
                           (js/console.warn "The code editor failed; using a plain one" e)
                           (drop!)
@@ -1200,16 +1246,16 @@ Helpers: sin cos tan abs sqrt exp log pow
    [:div.tab-body
     (let [tab (:tab @state/app)]
      ;; keyed by tab, so a tab that failed gets a fresh try when you come back
-     ^{:key tab}
-     [error-boundary
-      [:p.hint.error "This tab hit an error (details in the browser console). "
-       "The simulation keeps running; try another tab and come back."]
-      (case tab
-        :edn           [edn-tab]
-        :evolution     [evolution-tab]
-        :transmutation [transmutation-tab]
-        :script        [script-tab]
-        [world-tab])])]])
+      ^{:key tab}
+      [error-boundary
+       [:p.hint.error "This tab hit an error (details in the browser console). "
+        "The simulation keeps running; try another tab and come back."]
+       (case tab
+         :edn           [edn-tab]
+         :evolution     [evolution-tab]
+         :transmutation [transmutation-tab]
+         :script        [script-tab]
+         [world-tab])])]])
 
 (defn show-panel-button []
   [:button.show-panel {:title      "Show controls (H)"

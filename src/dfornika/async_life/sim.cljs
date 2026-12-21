@@ -401,8 +401,9 @@
     starts))
 
 (defn compute-forces-grid!
-  "Same result as `compute-forces-brute!`, but only looks at the 3×3 block
-  of grid cells around each particle. Needs at least 3 cells per side."
+  "Same result as `compute-forces-brute!`, but only looks at the 5×5 block
+  of grid cells (each half of r-max wide) around each particle. Needs at
+  least 5 cells per side."
   [world {:keys [r-max beta] :as params}]
   (let [{:keys [n k xs ys types genes fxs fys nbrs kins touch-w touch-by
                 cell-of order]} world
@@ -410,8 +411,11 @@
         h       (height world)
         tt      (touch-table k params)
         touch-r (touch-radius params)
-        gx     (grid-size r-max w)
-        gy     (grid-size r-max h)
+        r-max2  (* r-max r-max)
+        ;; cells half of r-max wide, searched in a 5×5 block: a smaller
+        ;; area around each particle than a 3×3 block of r-max cells
+        gx     (grid-size (/ r-max 2) w)
+        gy     (grid-size (/ r-max 2) h)
         starts (build-grid! world gx gy)]
     (dotimes [i n]
       (let [xi  (aget xs i)
@@ -427,10 +431,10 @@
         (aset kins i 0)
         (aset touch-w i 0.0)
         (aset touch-by i -1)
-        (dotimes [oy 3]
-          (dotimes [ox 3]
-            (let [nc  (+ (* gx (js-mod (+ cy oy -1 gy) gy))
-                         (js-mod (+ cx ox -1 gx) gx))
+        (dotimes [oy 5]
+          (dotimes [ox 5]
+            (let [nc  (+ (* gx (js-mod (+ cy oy -2 gy) gy))
+                         (js-mod (+ cx ox -2 gx) gx))
                   end (aget starts (inc nc))]
               (loop [s  (aget starts nc)
                      fx (aget fxs i)
@@ -443,13 +447,17 @@
                       (recur (inc s) fx fy nb kn)
                       (let [rx (wrap-delta (- (aget xs j) xi) w)
                             ry (wrap-delta (- (aget ys j) yi) h)
-                            r  (js/Math.sqrt (+ (* rx rx) (* ry ry)))]
-                        (if (and (> r 0.0) (< r r-max))
-                          (let [tj (aget types j)
-                                f  (force-kernel (/ r r-max) (aget genes (+ gi tj)) beta)]
+                            r2 (+ (* rx rx) (* ry ry))]
+                        ;; many candidates in the 5×5 block are out of
+                        ;; reach: compare squares, and only take the root
+                        ;; of those in reach
+                        (if (and (> r2 0.0) (< r2 r-max2))
+                          (let [r  (js/Math.sqrt r2)
+                                tj (aget types j)
+                                f  (/ (force-kernel (/ r r-max) (aget genes (+ gi tj)) beta) r)]
                             (when (and tt (< r touch-r))
                               (record-touch! touch-w touch-by tt k i ti j tj))
-                            (recur (inc s) (+ fx (* (/ rx r) f)) (+ fy (* (/ ry r) f))
+                            (recur (inc s) (+ fx (* rx f)) (+ fy (* ry f))
                                    (inc nb) (if (== ti tj) (inc kn) kn)))
                           (recur (inc s) fx fy nb kn)))))
                   (do (aset fxs i fx)
@@ -459,10 +467,10 @@
     world))
 
 (defn compute-forces!
-  "Uses the grid when the radius allows at least 3 cells per side."
+  "Uses the grid when the radius allows at least 5 cells per side."
   [world params]
-  (if (and (>= (grid-size (:r-max params) (width world)) 3)
-           (>= (grid-size (:r-max params) (height world)) 3))
+  (if (and (>= (grid-size (/ (:r-max params) 2) (width world)) 5)
+           (>= (grid-size (/ (:r-max params) 2) (height world)) 5))
     (compute-forces-grid! world params)
     (compute-forces-brute! world params)))
 
@@ -470,10 +478,14 @@
 ;; Evolution
 
 (def fitness-kinds
-  "Ways to score a particle, in the order the UI shows them."
-  [[:crowd "Crowds"     "Most neighbours of any colour"]
-   [:kin   "Own colour" "Most neighbours of its own colour"]
-   [:speed "Speed"      "Moves the most"]])
+  "Ways to score a particle, in the order the UI shows them. With :none,
+  nothing is selected, so evolution waits until a pressure is chosen."
+  [[:none   "None yet"      "No selection until you pick what counts as fit"]
+   [:crowd  "Crowds"        "Most neighbours of any colour"]
+   [:kin    "Own colour"    "Most neighbours of its own colour"]
+   [:mixed  "Other colours" "Most neighbours of other colours"]
+   [:speed  "Speed"         "Moves the most"]
+   [:still  "Stillness"     "Moves the least"]])
 
 (defn- clamp-unit [v] (-> v (max -1.0) (min 1.0)))
 
@@ -518,18 +530,22 @@
   "Add this step's fitness to every particle's score, and run `select!`
   once every `interval` seconds of simulated time."
   [world {:keys [dt] :as params} {:keys [fitness interval] :as evolution}]
-  (let [{:keys [n nbrs kins vxs vys score clock]} world]
-    (case fitness
-      :kin   (dotimes [i n] (aset score i (+ (aget score i) (aget kins i))))
-      :speed (dotimes [i n]
-               (let [vx (aget vxs i) vy (aget vys i)]
-                 (aset score i (+ (aget score i) (js/Math.sqrt (+ (* vx vx) (* vy vy)))))))
-      (dotimes [i n] (aset score i (+ (aget score i) (aget nbrs i)))))
-    (aset clock 0 (+ (aget clock 0) dt))
-    (when (>= (aget clock 0) interval)
-      (select! world params evolution)
-      (aset clock 0 0.0)
-      (aset clock 1 (inc (aget clock 1))))
+  (let [{:keys [n nbrs kins vxs vys score clock]} world
+        speed (fn [i] (let [vx (aget vxs i) vy (aget vys i)]
+                        (js/Math.sqrt (+ (* vx vx) (* vy vy)))))]
+    (when-not (= fitness :none)
+      (case fitness
+        :kin   (dotimes [i n] (aset score i (+ (aget score i) (aget kins i))))
+        :mixed (dotimes [i n] (aset score i (+ (aget score i) (- (aget nbrs i) (aget kins i)))))
+        :speed (dotimes [i n] (aset score i (+ (aget score i) (speed i))))
+        ;; the highest score wins, so the slowest score highest
+        :still (dotimes [i n] (aset score i (- (aget score i) (speed i))))
+        (dotimes [i n] (aset score i (+ (aget score i) (aget nbrs i)))))
+      (aset clock 0 (+ (aget clock 0) dt))
+      (when (>= (aget clock 0) interval)
+        (select! world params evolution)
+        (aset clock 0 0.0)
+        (aset clock 1 (inc (aget clock 1)))))
     world))
 
 (defn generation [world] (aget (:clock world) 1))

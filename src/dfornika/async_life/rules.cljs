@@ -13,7 +13,7 @@
                  :dt 0.02}
        :world   {:particles 1500}
        :look    {:trail 0.6 :glow 12}
-       :layers  {:evolution {:fitness :crowd   ; :crowd, :kin or :speed
+       :layers  {:evolution {:fitness :crowd   ; :none, :crowd, :kin, :mixed, :speed or :still
                              :mutation 0.05    ; max change per gene per copy
                              :interval 1.0     ; seconds between selections
                              :replace 0.05}    ; fraction replaced each time
@@ -69,7 +69,13 @@
 (def planned-layers #{:drift :energy})
 
 (def evolution-defaults
+  "What a rule map's evolution layer means where it leaves a setting out."
   {:fitness :crowd :mutation 0.05 :interval 1.0 :replace 0.05})
+
+(def evolution-fresh
+  "Evolution as the Evolution tab turns it on: no pressure yet, so nothing
+  happens until one is chosen."
+  (assoc evolution-defaults :fitness :none))
 
 (def evolution-limits
   {:mutation [0.0 0.5]
@@ -203,11 +209,11 @@
   (get-in rules [:layers :script]))
 
 (defn with-script
-  "Turn the script layer on (keeping any code it had, else the first
-  example) or off."
+  "Turn the script layer on (keeping any code it had, else a blank
+  function that changes nothing) or off."
   [rules on?]
   (if on?
-    (update-in rules [:layers :script] #(merge script/defaults %))
+    (update-in rules [:layers :script] #(merge script/fresh %))
     (update rules :layers dissoc :script)))
 
 (defn with-script-mode
@@ -218,15 +224,17 @@
   (let [k (count (:colors rules))]
     (update-in rules [:layers :script]
                (fn [sc]
-                 (cond-> (assoc (merge script/defaults sc) :mode mode)
+                 (cond-> (assoc (merge script/fresh sc) :mode mode)
+                   ;; every colour starts on its matrix row
                    (and (= mode :per-color) (nil? (:per-color sc)))
-                   (assoc :per-color (script/default-cast k)))))))
+                   (assoc :per-color (vec (repeat k nil))))))))
 
 (defn with-evolution
-  "Turn the evolution layer on (with default settings) or off."
+  "Turn the evolution layer on (keeping any settings it had, else with no
+  pressure chosen yet) or off."
   [rules on?]
   (if on?
-    (update-in rules [:layers :evolution] #(merge evolution-defaults %))
+    (update-in rules [:layers :evolution] #(merge evolution-fresh %))
     (update rules :layers dissoc :evolution)))
 
 (defn with-color-count

@@ -66,7 +66,7 @@ Live: https://dfornika.github.io/async-life/
   simulation from stopped to 4× (below 1× each step is shorter, above it
   more steps run per frame).
 - **Zoom and pan** (`view.cljs`): scroll on the canvas to zoom toward the
-  cursor (up to 20×), drag to pan (the world wraps, so there is no edge),
+  cursor (up to 20×), or pinch with two fingers on a touch screen; drag to pan (the world wraps, so there is no edge),
   and double-click or press "Reset view" to see the whole world again.
 - **Brush** (`brush.cljs`): tools over the top-left corner of the
   canvas. Grab (G) picks up the particles under the brush circle and drags
@@ -77,7 +77,7 @@ Live: https://dfornika.github.io/async-life/
 - **Population chart** (`history.cljs`): a stacked chart over the canvas
   of each colour's share of the particles over the last 100 seconds of
   simulated time, sampled every quarter second, so booms and extinctions
-  show. C or the checkbox under Look toggles it.
+  show. The Chart button by the canvas tools, or C, toggles it.
 
 ## The rule map
 
@@ -109,7 +109,8 @@ maps behave as before.
 **Evolution** (the Evolution tab, or the `:evolution` key):
 
 ```clojure
-:layers {:evolution {:fitness :crowd   ; :crowd, :kin (own colour) or :speed
+:layers {:evolution {:fitness :crowd   ; :crowd, :kin (own colour), :mixed (other
+                                       ; colours), :speed, :still, or :none
                      :mutation 0.05    ; up to ± this much change per gene per copy
                      :interval 1.0     ; seconds of simulated time between selections
                      :replace 0.05}}   ; fraction of each colour replaced each time
@@ -117,8 +118,10 @@ maps behave as before.
 
 Each particle carries its own genome: a copy of its colour's row of the
 matrix, which is what it actually uses. Fitness builds up between
-selections (neighbours within reach, neighbours of its own colour, or
-distance moved). At each selection, within every colour, the least fit
+selections (neighbours within reach, neighbours of its own colour,
+neighbours of other colours, distance moved, or how little it moved).
+Turned on from the tab, evolution starts with no pressure (`:none`), so
+nothing changes until you pick one. At each selection, within every colour, the least fit
 are replaced by copies of the fittest with small random mutations, born
 beside their parent. Colour counts never change. While it runs, the matrix
 above the tabs shows the average genome of each colour, with the starting
@@ -168,7 +171,9 @@ particles, with the time, the matrix, the transmutation table and how
 many particles each colour has. It returns any of `:matrix`, `:table`,
 `:rate`, `:spontaneous` and `:physics` to use until its next call, and
 `:state` to be handed back next time. A new matrix shifts every genome by
-the same amount, so it works with evolution. The tab has seven examples
+the same amount, so it works with evolution. Turned on from the tab, a
+script starts blank (a function that changes nothing), and each colour
+in per-colour mode starts on its own matrix row. The tab has seven examples
 (Drift, Breathe, Chase wheel, Seasons, Rescue the rare, Mob the leader,
 Heartbeat), a live view of everything the script is using (the matrix,
 the physics and transmutation settings, and the transmutation table, next
