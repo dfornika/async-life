@@ -2,6 +2,7 @@
   (:require [reagent.dom.client :as rdomc]
             [dfornika.async-life.audio :as audio]
             [dfornika.async-life.brush :as brush]
+            [dfornika.async-life.control :as control]
             [dfornika.async-life.history :as history]
             [dfornika.async-life.palette :as palette]
             [dfornika.async-life.render :as render]
@@ -103,6 +104,8 @@
 
 (defn init []
   (state/init!)
+  ;; window.asyncLife, for programs driving the page
+  (control/install!)
   ;; Pass a fn that looks tick! up each frame, so hot reload picks up edits.
   (render/create! (fn [ticker] (tick! ticker)))
   (mount!))

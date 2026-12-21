@@ -212,6 +212,41 @@ Planned layers: `:drift` (the matrix wanders over time) and `:energy`
 (food, birth and death). Their keys are kept in the map, and the editor
 notes that they have no effect yet.
 
+## Driving it from a program
+
+**In the page**: `window.asyncLife` is a handle for programs: a script in
+the browser console, a test driving a browser, or an AI agent driving one.
+It reads the world and changes the rules through the same paths the panel
+uses, so the matrix, sliders and share link follow along. Try
+`asyncLife.help()` in the console.
+
+```js
+asyncLife.setRules(link)              // a rule map, as EDN or a share link
+asyncLife.set('physics.reach', 0.12)  // {ok: true}; bad values give {ok: false, errors}
+asyncLife.set(['matrix', 0, 1], -0.5)
+asyncLife.read()      // {counts, speed, clusters, clumped, biggest, running, simSpeed, fps}
+asyncLife.pause(); asyncLife.step(50); asyncLife.play()
+asyncLife.caption('Trying a longer reach')  // a line over the canvas for whoever's watching
+```
+
+`read()`'s clusters (`measure.cljs`) are particles joined by chains of
+near neighbours; a fresh random scatter reads about 13% clumped, and
+anything that has formed 60% or more.
+
+**Without the page**: the same simulation runs under node, as fast as the
+machine goes, for experiments (`lab.cljs`, `scripts/lab.mjs`):
+
+    npx shadow-cljs release lab
+    node scripts/lab.mjs rules.edn --seconds 60
+    node scripts/lab.mjs 'https://dfornika.github.io/async-life/#rules=...'
+    node scripts/lab.mjs --random 5 --particles 3000 --json
+
+It prints the readings once a simulated second. Evolution and
+transmutation run as in the page; a script layer doesn't (it needs SCI,
+which only the page loads). 1500 particles run at about 4× real time on a
+desktop; 3000 at well under real time once big clusters form, since every
+particle in one has many neighbours to feel.
+
 ## Development
 
 Needs Node 22+ and a JDK (17+).

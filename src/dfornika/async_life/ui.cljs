@@ -11,6 +11,7 @@
             [dfornika.async-life.sim :as sim]
             [clojure.string :as str]
             [dfornika.async-life.brush :as brush]
+            [dfornika.async-life.control :as control]
             [dfornika.async-life.history :as history]
             [dfornika.async-life.state :as state]
             [dfornika.async-life.view :as view]))
@@ -1250,6 +1251,7 @@ Helpers: sin cos tan abs sqrt exp log pow
       [tools]
       [population-chart]
       [matrix-widget]
+      [control/caption-view]
       (when-not open? [show-panel-button])]
      (when open? [panel-resizer])
      (when open? [panel w])]))
